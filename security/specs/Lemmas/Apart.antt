@@ -1,0 +1,541 @@
+-- Behind the firewall, nobody's replies depend on anyone else, and nobody is a user without the password.
+from Prim.Native.Nat use ℕ, ◌-◌
+from Rattle.http.specs.Parse use parse
+from Rattle.http.specs.Serialize use Response, serialize
+from Rattle.http.specs.Values use cookie, form, hex_text
+from Rattle.http.types use
+    Complete, Incomplete, Rejected, request-Limits as Limits, request-Outcome as Outcome,
+    request-Request as Request
+from Rattle.kernel.specs.Handling use IsAnswer, IsAnswerTo, IsGuarded, allowed_by, allows, is_get, is_ours
+from Rattle.kernel.specs.Serving use IsReplyTo
+from Rattle.router.specs.Table use Route, access_at
+from Rattle.router.types use
+    Found, Guarded, MethodNotAllowed, NotFound, Public, table-Access as Access, table-Outcome as Routed
+from Rattle.security.specs.Isolation use
+    AreApart, Entry, Event, IsActor, IsPrivate, NeedsPassword, NeverActs, NeverSent, Runs, Sends, Step, actor_at,
+    actor_for, all_replies, enters_by, first, is_same, replies_to, sent_by, started
+from Rattle.security.specs.Lemmas.Sessions use
+    Theirs, found-has, own-append, own-kept, own-renewed, own-without, sessions_of, who-alike, who-without
+from Rattle.security.specs.Login use asks, missing, reply_to_login
+from Rattle.security.specs.Secured use
+    Answers, Behaviour, State, answer, app, begins, logs_in, logs_out, with_firewall, with_login, with_site
+from Rattle.security.specs.Sessions use
+    Firewall, accepts, accepts_user, claim_in, close_for, entered, find_user, login_as, who, without
+from Rattle.security.types use firewall-Session as Session, firewall-User as User
+from native.Bool use eqb, eqb-eq-true_iff, leb, ltb
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from text.TextBytes use bytes
+
+cases : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+cases true = inl refl
+cases false = inr refl
+
+is_same-means : (one other : Option ℕ) → is_same one other ≡ true → one ≡ other
+is_same-means none none _ = refl
+is_same-means none (some _) is = absurd cc
+is_same-means (some _) none is = absurd cc
+is_same-means (some one) (some other) is = ap some ((eqb-eq-true_iff one other).0 is)
+
+is_same-self : (one : Option ℕ) → is_same one one ≡ true
+is_same-self none = refl
+is_same-self (some one) = (eqb-eq-true_iff one one).1 refl
+
+mod _ {S V : Type 0} (behaviour : Behaviour S) (view : (person : Option ℕ) → S → V)
+    (routes : List Route) (users : List User) where
+  abbrev wall : List Session → (now : ℕ) → (secret : List ℕ) → Firewall
+  wall sessions now secret = record { users = users; sessions = sessions; now = now; secret = secret }
+
+  abbrev at : List Session → (now : ℕ) → (secret : List ℕ) → S → State S
+  at sessions now secret site = record { routes = routes; firewall = wall sessions now secret; site = site }
+
+  -- Two states that this person can't tell apart.
+  abbrev Alike : (person : Option ℕ) → (full alone : State S) → Type 0
+  Alike person full alone =
+      Theirs person full.firewall.sessions alone.firewall.sessions × (view person full.site ≡ view person alone.site)
+
+  -- The routes and the users never change.
+  abbrev Fits : State S → Type 0
+  Fits it = (it.routes ≡ routes) × (it.firewall.users ≡ users)
+
+  begins-at : (it : State S) (now : ℕ) (secret : List ℕ) → Fits it
+      → begins it now secret ≡ at it.firewall.sessions now secret it.site
+  begins-at it now secret (same_routes, same_users) = rw (same_routes, same_users) refl
+
+  -- The part of `IsPrivate` that says what handlers leave alone.
+  abbrev ActsApart : Type 0
+  ActsApart =
+      (site : S) (route : ℕ) (user : Option ℕ) (request : Request) (values : List (List ℕ)) (person : Option ℕ)
+      → is_same user person ≡ false
+      → view person (behaviour.acts site route user request values).1 ≡ view person site
+
+  -- ---- One handler
+
+  mod _ (now : ℕ) (secret : List ℕ) (request : Request) where
+    abbrev asker : List Session → Option ℕ
+    asker sessions = who (wall sessions now secret) request
+
+    abbrev entering : Option ℕ
+    entering = enters_by (wall [] now secret) request
+
+    asker-alike : (person : Option ℕ) (full alone : List Session)
+        → Theirs person full alone → asker full ≡ person → asker alone ≡ person
+    asker-alike person full alone =
+        who-alike now (claim_in (cookie (bytes "__Host-session") request.headers)) person full alone
+
+    abbrev renewed : (user : ℕ) → List Session
+    renewed user = [ record { user = user; secret = hex_text secret; since = now } ]
+
+    -- What logging in does, for whoever enters.
+    abbrev after_login : (user : Option ℕ) → List Session → Firewall
+    after_login user sessions = (login_as (wall sessions now secret) user).1
+
+    login-alike : (user person other : Option ℕ) (full alone : List Session)
+        → first user other ≡ person → Theirs person full alone
+        → (reply_to_login (login_as (wall full now secret) user).0 ≡ reply_to_login (login_as (wall alone now secret) user).0)
+          × Theirs person (after_login user full).sessions (after_login user alone).sessions
+    login-alike none person other full alone is theirs = (refl, theirs)
+    login-alike (some user) person other full alone is theirs =
+        (refl,
+          subst (λ it. Theirs it (after_login (some user) full).sessions (after_login (some user) alone).sessions) is
+            (own-renewed user full (renewed user) ∙ sym (own-renewed user alone (renewed user))))
+
+    login-apart : (user person other : Option ℕ) (full alone : List Session)
+        → is_same (first user other) person ≡ false → Theirs person full alone
+        → Theirs person (after_login user full).sessions alone
+    login-apart none person other full alone apart theirs = theirs
+    login-apart (some user) none other full alone apart theirs = theirs
+    login-apart (some user) (some person) other full alone apart theirs =
+        own-append person (without user full) (renewed user)
+        ∙ rw apart (append-nil (sessions_of person (without user full)))
+        ∙ own-kept user person full apart ∙ theirs
+
+    logout-alike : (person : Option ℕ) (full alone : List Session) → Theirs person full alone
+        → Theirs person (close_for (wall full now secret) person).sessions (close_for (wall alone now secret) person).sessions
+    logout-alike none full alone theirs = theirs
+    logout-alike (some user) full alone theirs = own-without user full ∙ sym (own-without user alone)
+
+    logout-apart : (user person : Option ℕ) (full alone : List Session) → is_same user person ≡ false
+        → Theirs person full alone → Theirs person (close_for (wall full now secret) user).sessions alone
+    logout-apart none person full alone apart theirs = theirs
+    logout-apart (some user) none full alone apart theirs = theirs
+    logout-apart (some user) (some person) full alone apart theirs = own-kept user person full apart ∙ theirs
+
+    login-fits : (user : Option ℕ) (sessions : List Session) → (after_login user sessions).users ≡ users
+    login-fits none sessions = refl
+    login-fits (some _) sessions = refl
+
+    logout-fits : (user : Option ℕ) (sessions : List Session) → (close_for (wall sessions now secret) user).users ≡ users
+    logout-fits none sessions = refl
+    logout-fits (some _) sessions = refl
+
+    mod _ (route : ℕ) (values : List (List ℕ)) where
+      -- `answer`, with each of its choices as an argument.
+      abbrev chosen : (gets is_form is_login is_ours : Bool) → List Session → S → Response × State S
+      chosen gets is_form is_login is_ours sessions site =
+          cond gets
+            (cond is_form asks (cond is_ours missing (behaviour.shows site (route - 3) (asker sessions) request values)),
+              at sessions now secret site)
+            (cond is_login (logs_in (at sessions now secret site) request)
+              (cond is_ours (logs_out (at sessions now secret site) request)
+                ((behaviour.acts site (route - 3) (asker sessions) request values).0,
+                  with_site (at sessions now secret site)
+                    (behaviour.acts site (route - 3) (asker sessions) request values).1)))
+
+      abbrev answered : List Session → S → Response × State S
+      answered sessions site = answer behaviour (at sessions now secret site) route request values
+
+      -- The one who acts.
+      abbrev actor : List Session → Option ℕ
+      actor sessions = actor_at (wall sessions now secret) (eqb route 1) request
+
+      login-ours : eqb route 1 ≡ true → ltb route 3 ≡ true
+      login-ours is = rw ((eqb-eq-true_iff route 1).0 is) refl
+
+      answer-fits : (sessions : List Session) (site : S) → Fits (answered sessions site).1
+      answer-fits sessions site = go (is_get request) (eqb route 0) (eqb route 1) (ltb route 3)
+        where
+          go : (gets is_form is_login is_ours : Bool) → Fits (chosen gets is_form is_login is_ours sessions site).1
+          go true _ _ _ = (refl, refl)
+          go false _ true _ = (refl, login-fits entering sessions)
+          go false _ false true = (refl, logout-fits (asker sessions) sessions)
+          go false _ false false = (refl, refl)
+
+      -- Whoever acts gets the same reply in both states, and can't tell them apart afterwards either.
+      answer-alike : IsPrivate behaviour view → (person : Option ℕ) (full alone : List Session) (one two : S)
+          → actor full ≡ person → Theirs person full alone → view person one ≡ view person two
+          → ((answered full one).0 ≡ (answered alone two).0) × Alike person (answered full one).1 (answered alone two).1
+      answer-alike private person full alone one two is theirs same =
+          go (is_get request) (eqb route 0) (eqb route 1) (ltb route 3) login-ours is
+        where
+          go : (gets is_form is_login is_ours : Bool) → (is_login ≡ true → is_ours ≡ true)
+              → actor_at (wall full now secret) is_login request ≡ person
+              → ((chosen gets is_form is_login is_ours full one).0 ≡ (chosen gets is_form is_login is_ours alone two).0)
+                × Alike person (chosen gets is_form is_login is_ours full one).1
+                  (chosen gets is_form is_login is_ours alone two).1
+          go true true _ _ _ _ = (refl, (theirs, same))
+          go true false _ true _ _ = (refl, (theirs, same))
+          go true false true false ours _ = absurd (let bad : false ≡ true = ours refl in cc)
+          go true false false false _ asks_it =
+              (rw (asks_it, asker-alike person full alone theirs asks_it)
+                  (private.shows-alike one two (route - 3) person request values same),
+                (theirs, same))
+          go false _ true _ _ enters_it =
+              let (alike, seen) = login-alike entering person (asker full) full alone enters_it theirs in
+              (alike, (seen, same))
+          go false _ false true _ asks_it =
+              (refl,
+                (rw (asks_it, asker-alike person full alone theirs asks_it) (logout-alike person full alone theirs), same))
+          go false _ false false _ asks_it =
+              let (alike, seen) = private.acts-alike one two (route - 3) person request values same in
+              (rw (asks_it, asker-alike person full alone theirs asks_it) alike,
+                (theirs, rw (asks_it, asker-alike person full alone theirs asks_it) seen))
+
+      -- Nobody but the one who acts can tell that anything happened.
+      answer-apart : ActsApart → (person : Option ℕ) (full alone : List Session) (site : S)
+          → is_same (actor full) person ≡ false → Theirs person full alone
+          → Theirs person (answered full site).1.firewall.sessions alone
+            × (view person (answered full site).1.site ≡ view person site)
+      answer-apart kept person full alone site apart theirs =
+          go (is_get request) (eqb route 0) (eqb route 1) (ltb route 3) apart
+        where
+          go : (gets is_form is_login is_ours : Bool)
+              → is_same (actor_at (wall full now secret) is_login request) person ≡ false
+              → Theirs person (chosen gets is_form is_login is_ours full site).1.firewall.sessions alone
+                × (view person (chosen gets is_form is_login is_ours full site).1.site ≡ view person site)
+          go true _ _ _ _ = (theirs, refl)
+          go false _ true _ other = (login-apart entering person (asker full) full alone other theirs, refl)
+          go false _ false true other = (logout-apart (asker full) person full alone other theirs, refl)
+          go false _ false false other = (theirs, kept site (route - 3) (asker full) request values person other)
+
+      access-alike : (access : Option Access) (full alone : List Session) → asker full ≡ asker alone
+          → allowed_by (accepts (wall full now secret)) access request
+            ≡ allowed_by (accepts (wall alone now secret)) access request
+      access-alike none full alone _ = refl
+      access-alike (some Public) full alone _ = refl
+      access-alike (some (Guarded guard)) full alone is = ap (accepts_user users guard) is
+
+      allowed-alike : (person : Option ℕ) (full alone : List Session) (one two : S)
+          → actor full ≡ person → Theirs person full alone
+          → allows (app (at full now secret one)) route request ≡ allows (app (at alone now secret two)) route request
+      allowed-alike person full alone one two is theirs =
+          elim (cases (eqb route 1)) [
+          | inl login ↦ rw ((eqb-eq-true_iff route 1).0 login) refl
+          | inr other ↦
+              let asks_it : asker full ≡ person =
+                subst (λ it. actor_at (wall full now secret) it request ≡ person) other is in
+              access-alike (access_at (with_login routes) route) full alone
+                (asks_it ∙ sym (asker-alike person full alone theirs asks_it)) ]
+
+    -- ---- One request
+
+    guarded-alike : IsPrivate behaviour view → (allowed unforged : Bool) (route : ℕ) (values : List (List ℕ))
+        (person : Option ℕ) (full alone : List Session) (one two : S) (response response_other : Response)
+        (after after_other : State S)
+        → actor route values full ≡ person → Theirs person full alone → view person one ≡ view person two
+        → IsGuarded (Answers behaviour (at full now secret one)) allowed unforged route request values
+          (at full now secret one) response after
+        → IsGuarded (Answers behaviour (at alone now secret two)) allowed unforged route request values
+          (at alone now secret two) response_other after_other
+        → (response ≡ response_other) × Alike person after after_other
+    guarded-alike private true true route values person full alone one two response response_other after after_other
+        is theirs same (gives, becomes) (gives_other, becomes_other) =
+        rw (gives, gives_other, becomes, becomes_other)
+          (answer-alike route values private person full alone one two is theirs same)
+    guarded-alike private true false route values person full alone one two response response_other after after_other
+        is theirs same (gives, stays) (gives_other, stays_other) =
+        rw (gives, gives_other, stays, stays_other) (refl, (theirs, same))
+    guarded-alike private false _ route values person full alone one two response response_other after after_other
+        is theirs same (gives, stays) (gives_other, stays_other) =
+        rw (gives, gives_other, stays, stays_other) (refl, (theirs, same))
+
+    routed-alike : IsPrivate behaviour view → (ours : Bool) (routed : Routed)
+        (person : Option ℕ) (full alone : List Session) (one two : S) (response response_other : Response)
+        (after after_other : State S)
+        → actor_for (wall full now secret) routed request ≡ person
+        → Theirs person full alone → view person one ≡ view person two
+        → IsAnswerTo (app (at full now secret one)) (Answers behaviour (at full now secret one)) ours request routed
+          (at full now secret one) response after
+        → IsAnswerTo (app (at alone now secret two)) (Answers behaviour (at alone now secret two)) ours request routed
+          (at alone now secret two) response_other after_other
+        → (response ≡ response_other) × Alike person after after_other
+    routed-alike private ours NotFound person full alone one two response response_other after after_other
+        is theirs same (gives, stays) (gives_other, stays_other) =
+        rw (gives, gives_other, stays, stays_other) (refl, (theirs, same))
+    routed-alike private ours MethodNotAllowed person full alone one two response response_other after after_other
+        is theirs same (gives, stays) (gives_other, stays_other) =
+        rw (gives, gives_other, stays, stays_other) (refl, (theirs, same))
+    routed-alike private ours (Found route values) person full alone one two response response_other after after_other
+        is theirs same answers answers_other =
+        guarded-alike private (allows (app (at full now secret one)) route request) (ours || is_get request) route values
+          person full alone one two response response_other after after_other is theirs same answers
+          (subst (λ it.
+              IsGuarded (Answers behaviour (at alone now secret two)) it (ours || is_get request) route request values
+                (at alone now secret two) response_other after_other)
+            (sym (allowed-alike route values person full alone one two is theirs)) answers_other)
+
+    guarded-fits : (allowed unforged : Bool) (route : ℕ) (values : List (List ℕ)) (sessions : List Session) (site : S)
+        (response : Response) (after : State S)
+        → IsGuarded (Answers behaviour (at sessions now secret site)) allowed unforged route request values
+          (at sessions now secret site) response after
+        → Fits after
+    guarded-fits true true route values sessions site response after (_, becomes) =
+        rw becomes (answer-fits route values sessions site)
+    guarded-fits true false route values sessions site response after (_, stays) = rw stays (refl, refl)
+    guarded-fits false _ route values sessions site response after (_, stays) = rw stays (refl, refl)
+
+    routed-fits : (ours : Bool) (routed : Routed) (sessions : List Session) (site : S)
+        (response : Response) (after : State S)
+        → IsAnswerTo (app (at sessions now secret site)) (Answers behaviour (at sessions now secret site)) ours request
+          routed (at sessions now secret site) response after
+        → Fits after
+    routed-fits ours NotFound sessions site response after (_, stays) = rw stays (refl, refl)
+    routed-fits ours MethodNotAllowed sessions site response after (_, stays) = rw stays (refl, refl)
+    routed-fits ours (Found route values) sessions site response after answers =
+        guarded-fits (allows (app (at sessions now secret site)) route request) (ours || is_get request) route values
+          sessions site response after answers
+
+    guarded-apart : ActsApart → (allowed unforged : Bool) (route : ℕ) (values : List (List ℕ))
+        (person : Option ℕ) (full alone : List Session) (site : S) (response : Response) (after : State S)
+        → is_same (actor route values full) person ≡ false → Theirs person full alone
+        → IsGuarded (Answers behaviour (at full now secret site)) allowed unforged route request values
+          (at full now secret site) response after
+        → Theirs person after.firewall.sessions alone × (view person after.site ≡ view person site)
+    guarded-apart kept true true route values person full alone site response after apart theirs (_, becomes) =
+        rw becomes (answer-apart route values kept person full alone site apart theirs)
+    guarded-apart kept true false route values person full alone site response after apart theirs (_, stays) =
+        rw stays (theirs, refl)
+    guarded-apart kept false _ route values person full alone site response after apart theirs (_, stays) =
+        rw stays (theirs, refl)
+
+    routed-apart : ActsApart → (ours : Bool) (routed : Routed)
+        (person : Option ℕ) (full alone : List Session) (site : S) (response : Response) (after : State S)
+        → is_same (actor_for (wall full now secret) routed request) person ≡ false → Theirs person full alone
+        → IsAnswerTo (app (at full now secret site)) (Answers behaviour (at full now secret site)) ours request routed
+          (at full now secret site) response after
+        → Theirs person after.firewall.sessions alone × (view person after.site ≡ view person site)
+    routed-apart kept ours NotFound person full alone site response after apart theirs (_, stays) =
+        rw stays (theirs, refl)
+    routed-apart kept ours MethodNotAllowed person full alone site response after apart theirs (_, stays) =
+        rw stays (theirs, refl)
+    routed-apart kept ours (Found route values) person full alone site response after apart theirs answers =
+        guarded-apart kept (allows (app (at full now secret site)) route request) (ours || is_get request) route values
+          person full alone site response after apart theirs answers
+
+  -- ---- One input
+
+  mod _ (now : ℕ) (secret : List ℕ) where
+    abbrev Replies : Outcome → List Session → S → (reply : Option (List ℕ)) → (after : State S) → Type 0
+    Replies it sessions site reply after =
+        IsReplyTo (app (at sessions now secret site)) (Answers behaviour (at sessions now secret site)) it
+          (at sessions now secret site) reply after
+
+    reply-alike : IsPrivate behaviour view → (it : Outcome) (person : Option ℕ) (full alone : List Session) (one two : S)
+        (reply reply_other : Option (List ℕ)) (after after_other : State S)
+        → IsActor (at full now secret one) it person
+        → Theirs person full alone → view person one ≡ view person two
+        → Replies it full one reply after → Replies it alone two reply_other after_other
+        → (reply ≡ reply_other) × Alike person after after_other
+    reply-alike private Incomplete person full alone one two reply reply_other after after_other
+        _ theirs same (is, stays) (is_other, stays_other) =
+        rw (is, is_other, stays, stays_other) (refl, (theirs, same))
+    reply-alike private (Rejected reason) person full alone one two reply reply_other after after_other
+        _ theirs same (is, stays) (is_other, stays_other) =
+        rw (is, is_other, stays, stays_other) (refl, (theirs, same))
+    reply-alike private (Complete request used) person full alone one two reply reply_other after after_other
+        (found, is_right, acts) theirs same (response, (routed, right, answers), is)
+        (response_other, (routed_other, right_other, answers_other), is_other) =
+        let is_found : routed ≡ found = (right found).1 is_right in
+        let is_found_other : routed_other ≡ found = (right_other found).1 is_right in
+        let (alike, seen) =
+          routed-alike now secret request private (is_ours request) routed person full alone one two
+            response response_other after after_other
+            (ap (λ it. actor_for (wall full now secret) it request) is_found ∙ sym acts) theirs same answers
+            (subst (λ it.
+                IsAnswerTo (app (at alone now secret two)) (Answers behaviour (at alone now secret two)) (is_ours request)
+                  request it (at alone now secret two) response_other after_other)
+              (is_found_other ∙ sym is_found) answers_other) in
+        (is ∙ ap (λ it. some (serialize it)) alike ∙ sym is_other, seen)
+
+    reply-fits : (it : Outcome) (sessions : List Session) (site : S) (reply : Option (List ℕ)) (after : State S)
+        → Replies it sessions site reply after → Fits after
+    reply-fits Incomplete sessions site reply after (_, stays) = rw stays (refl, refl)
+    reply-fits (Rejected reason) sessions site reply after (_, stays) = rw stays (refl, refl)
+    reply-fits (Complete request used) sessions site reply after (response, (routed, _, answers), _) =
+        routed-fits now secret request (is_ours request) routed sessions site response after answers
+
+    reply-apart : ActsApart → (it : Outcome) (person : Option ℕ) (full alone : List Session) (site : S)
+        (other : Option ℕ) (reply : Option (List ℕ)) (after : State S)
+        → IsActor (at full now secret site) it other → is_same other person ≡ false → Theirs person full alone
+        → Replies it full site reply after
+        → Theirs person after.firewall.sessions alone × (view person after.site ≡ view person site)
+    reply-apart kept Incomplete person full alone site other reply after _ _ theirs (_, stays) = rw stays (theirs, refl)
+    reply-apart kept (Rejected reason) person full alone site other reply after _ _ theirs (_, stays) =
+        rw stays (theirs, refl)
+    reply-apart kept (Complete request used) person full alone site other reply after
+        (found, is_right, acts) apart theirs (response, (routed, right, answers), _) =
+        let is_found : routed ≡ found = (right found).1 is_right in
+        routed-apart now secret request kept (is_ours request) routed person full alone site response after
+          (ap (λ it. is_same it person) (ap (λ it. actor_for (wall full now secret) it request) is_found ∙ sym acts) ∙ apart)
+          theirs answers
+
+  -- ---- A history
+
+  mod _ (limits : Limits) where
+    -- A step, with the state before it spelled out.
+    step-at : (event : Event) (before : State S) (reply : Option (List ℕ)) (after : State S) → Fits before
+        → Step behaviour limits event.input (begins before event.now event.secret) reply after
+        → Replies event.now event.secret (parse limits event.input) before.firewall.sessions before.site reply after
+    step-at event before reply after fits =
+        subst (λ it. Step behaviour limits event.input it reply after) (begins-at before event.now event.secret fits)
+
+    actor-at : (event : Event) (before : State S) (person : Option ℕ) → Fits before
+        → IsActor (begins before event.now event.secret) (parse limits event.input) person
+        → IsActor (at before.firewall.sessions event.now event.secret before.site) (parse limits event.input) person
+    actor-at event before person fits =
+        subst (λ it. IsActor it (parse limits event.input) person) (begins-at before event.now event.secret fits)
+
+    mod _ (private : IsPrivate behaviour view) (person : Option ℕ) where
+      abbrev History : List Event → Type 0
+      History events =
+          (one two : State S) (log alone : List Entry) → Fits one → Fits two → Alike person one two
+          → Runs behaviour limits events one log
+          → Runs behaviour limits (sent_by person events log) two alone
+          → replies_to person log ≡ all_replies alone
+
+      history-next : (event : Event) (events : List Event) → History events
+          → (one two after : State S) (other : Option ℕ) (reply : Option (List ℕ)) (log : List Entry)
+          → Fits one → Fits two → Alike person one two
+          → IsActor (begins one event.now event.secret) (parse limits event.input) other
+          → Step behaviour limits event.input (begins one event.now event.secret) reply after
+          → Runs behaviour limits events after log
+          → (is_theirs : Bool) → is_same other person ≡ is_theirs → (alone : List Entry)
+          → Runs behaviour limits (cond is_theirs (event ∷ sent_by person events log) (sent_by person events log)) two alone
+          → cond is_theirs (reply ∷ replies_to person log) (replies_to person log) ≡ all_replies alone
+      history-next event events later one two after other reply log fits fits_two (theirs, same) acts step rest
+          false apart alone runs =
+          let replies = step-at event one reply after fits step in
+          let (left, seen) =
+            reply-apart event.now event.secret private.acts-apart (parse limits event.input) person
+              one.firewall.sessions two.firewall.sessions one.site other reply after (actor-at event one other fits acts)
+              apart theirs replies in
+          later after two log alone
+            (reply-fits event.now event.secret (parse limits event.input) one.firewall.sessions one.site reply after replies)
+            fits_two (left, seen ∙ same) rest runs
+      history-next event events later one two after other reply log fits fits_two alike acts step rest true is [] runs =
+          absurd runs
+      history-next event events later one two after other reply log fits fits_two (theirs, same) acts step rest
+          true is ((_, reply_other) ∷ alone) (after_other, _, step_other, rest_other) =
+          let replies = step-at event one reply after fits step in
+          let replies_other = step-at event two reply_other after_other fits_two step_other in
+          let theirs_acts =
+            subst (λ it. IsActor (at one.firewall.sessions event.now event.secret one.site) (parse limits event.input) it)
+              (is_same-means other person is) (actor-at event one other fits acts) in
+          let (equal, alike) =
+            reply-alike event.now event.secret private (parse limits event.input) person
+              one.firewall.sessions two.firewall.sessions one.site two.site reply reply_other after after_other
+              theirs_acts theirs same replies replies_other in
+          let tail =
+            later after after_other log alone
+              (reply-fits event.now event.secret (parse limits event.input) one.firewall.sessions one.site reply after
+                replies)
+              (reply-fits event.now event.secret (parse limits event.input) two.firewall.sessions two.site reply_other
+                after_other replies_other)
+              alike rest rest_other in
+          ap (λ it. it ∷ replies_to person log) equal ∙ ap (λ it. reply_other ∷ it) tail
+
+      history : (events : List Event) → History events
+      history [] one two [] [] _ _ _ _ _ = refl
+      history [] one two [] (_ ∷ _) _ _ _ _ bad = absurd bad
+      history [] one two (_ ∷ _) alone _ _ _ bad _ = absurd bad
+      history (event ∷ events) one two [] alone _ _ _ bad _ = absurd bad
+      history (event ∷ events) one two ((other, reply) ∷ log) alone fits fits_two alike (after, acts, step, rest) runs =
+          history-next event events (history events) one two after other reply log fits fits_two alike acts step rest
+            (is_same other person) refl alone runs
+
+    -- ---- Passwords
+
+    mod _ (kept : ActsApart) (user : ℕ) where
+      actor-other : (now : ℕ) (secret : List ℕ) (sessions : List Session) (site : S) (it : Outcome) (other : Option ℕ)
+          → IsActor (at sessions now secret site) it other → (Sends users user it → ⊥)
+          → sessions_of user sessions ≡ [] → is_same other (some user) ≡ false
+      actor-other now secret sessions site Incomplete other is _ _ = rw is refl
+      actor-other now secret sessions site (Rejected reason) other is _ _ = rw is refl
+      actor-other now secret sessions site (Complete request used) other (routed, _, is) unsent nothing =
+          ap (λ it. is_same it (some user)) is ∙ by_route routed
+        where
+          asks : Option ℕ
+          asks = who (wall sessions now secret) request
+          not_by_session : is_same asks (some user) ≡ false
+          not_by_session =
+              elim (cases (is_same asks (some user))) [
+              | inl same ↦
+                  absurd
+                    (who-without now (claim_in (cookie (bytes "__Host-session") request.headers)) user sessions nothing
+                      (is_same-means asks (some user) same))
+              | inr other ↦ other ]
+          found : Option ℕ
+          found = find_user (form (bytes "name") request.body) (form (bytes "password") request.body) users
+          not_found : is_same found (some user) ≡ false
+          not_found =
+              elim (cases (is_same found (some user))) [
+              | inl same ↦
+                  absurd
+                    (unsent
+                      (found-has (form (bytes "name") request.body) (form (bytes "password") request.body) users user
+                        (is_same-means found (some user) same)))
+              | inr other ↦ other ]
+          by_login : (is_long : Bool) (found : Option ℕ) → is_same found (some user) ≡ false
+              → is_same (first (cond is_long found none) asks) (some user) ≡ false
+          by_login true none _ = not_by_session
+          by_login true (some _) differs = differs
+          by_login false _ _ = not_by_session
+          at_route : (is_login : Bool)
+              → is_same (actor_at (wall sessions now secret) is_login request) (some user) ≡ false
+          at_route true = by_login (leb 32 (length secret)) found not_found
+          at_route false = not_by_session
+          by_route : (routed : Routed)
+              → is_same (actor_for (wall sessions now secret) routed request) (some user) ≡ false
+          by_route (Found route _) = at_route (eqb route 1)
+          by_route MethodNotAllowed = not_by_session
+          by_route NotFound = not_by_session
+
+      never-acts : (events : List Event) (before : State S) (log : List Entry) → Fits before
+          → sessions_of user before.firewall.sessions ≡ [] → Runs behaviour limits events before log
+          → NeverSent users limits user events → NeverActs user log
+      never-acts [] before [] _ _ _ _ = tt
+      never-acts [] before (_ ∷ _) _ _ bad _ = absurd bad
+      never-acts (event ∷ events) before [] _ _ bad _ = absurd bad
+      never-acts (event ∷ events) before ((other, reply) ∷ log) fits nothing (after, acts, step, rest) (unsent, never) =
+          let sessions = before.firewall.sessions in
+          let acts_at = actor-at event before other fits acts in
+          let replies = step-at event before reply after fits step in
+          let differs =
+            actor-other event.now event.secret sessions before.site (parse limits event.input) other acts_at unsent nothing in
+          let (left, _) =
+            reply-apart event.now event.secret kept (parse limits event.input) (some user) sessions [] before.site other
+              reply after acts_at differs nothing replies in
+          (differs,
+            never-acts events after log
+              (reply-fits event.now event.secret (parse limits event.input) sessions before.site reply after replies)
+              left rest never)
+
+pub apart : {S V : Type 0} (behaviour : Behaviour S) (view : (person : Option ℕ) → S → V) → IsPrivate behaviour view
+    → (routes : List Route) (users : List User) (site : S) → AreApart behaviour (started routes users site)
+apart behaviour view private routes users site limits person events log alone =
+    history behaviour view routes users limits private person events (started routes users site) (started routes users site)
+      log alone (refl, refl) (refl, refl) (nobody person, refl)
+  where
+    nobody : (person : Option ℕ) → Theirs person [] []
+    nobody none = refl
+    nobody (some _) = refl
+
+pub needs-password : {S : Type 0} (behaviour : Behaviour S) (routes : List Route) (users : List User) (site : S)
+    → NeedsPassword behaviour (started routes users site)
+needs-password behaviour routes users site limits user events log =
+    never-acts behaviour (λ _ _. tt) routes users limits (λ _ _ _ _ _ _ _. refl) user events (started routes users site) log
+      (refl, refl) refl

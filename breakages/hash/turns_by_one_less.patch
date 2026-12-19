@@ -1,0 +1,12 @@
+Refused at: hash/proofs/Answers.antt:29
+--- a/hash/src/sha256.rt
++++ b/hash/src/sha256.rt
+@@ -18,7 +18,7 @@
+     ensures { result ≡ specs.round v sum }
+ {
+     let [a, b, c, d, e, f, g, h] = v;
+-    let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
++    let s0 = a.rotate_right(2) ^ a.rotate_right(12) ^ a.rotate_right(22);
+     let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+     let one = h.wrapping_add(s1).wrapping_add((e & f) ^ (!e & g)).wrapping_add(sum);
+     let two = s0.wrapping_add((a & b) ^ (a & c) ^ (b & c));

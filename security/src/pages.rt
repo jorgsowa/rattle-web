@@ -1,0 +1,68 @@
+//! The login page, and the replies to logging in and out.
+
+use html::{AttributeName, Attributes, Tag, View, VoidTag, document};
+use http::{Kind, Response, Status};
+
+fn line(view: &mut View, tag: Tag, text: &[u8])
+    ensures { view.new ≡ view.old ++ specs.line tag text.now }
+{
+    let mut inside = View::new();
+    inside.text(text);
+    view.element(tag, &Attributes::new(), &inside);
+}
+
+fn field(view: &mut View, label: &[u8], name: &[u8], kind: &[u8])
+    ensures { view.new ≡ view.old ++ specs.field label.now name.now kind.now }
+{
+    let mut attributes = Attributes::new();
+    attributes.set(AttributeName::Name, name);
+    attributes.set(AttributeName::InputType, kind);
+    let mut inside = View::new();
+    inside.text(label);
+    inside.void(VoidTag::Input, &attributes);
+    view.element(Tag::Label, &Attributes::new(), &inside);
+}
+
+fn login_page(status: Status, note: &[u8]) -> Response
+    ensures { result ≡ specs.login_page status note.now }
+{
+    let mut attributes = Attributes::new();
+    attributes.set(AttributeName::Method, b"post");
+    attributes.set(AttributeName::Action, b"/login");
+    let mut inside = View::new();
+    field(&mut inside, b"Name ", b"name", b"text");
+    field(&mut inside, b"Password ", b"password", b"password");
+    line(&mut inside, Tag::Button, b"Log in");
+    let mut view = View::new();
+    line(&mut view, Tag::H1, b"Log in");
+    line(&mut view, Tag::P, note);
+    view.element(Tag::Form, &attributes, &inside);
+    Response::new(status, Kind::Html, document(b"Log in", &view))
+}
+
+pub fn asks() -> Response
+    ensures { result ≡ specs.asks }
+{
+    login_page(Status::Success, b"Enter your name and password.")
+}
+
+pub fn refuses() -> Response
+    ensures { result ≡ specs.refuses }
+{
+    login_page(Status::Forbidden, b"That name and password don't belong together.")
+}
+
+pub fn missing() -> Response
+    ensures { result ≡ specs.missing }
+{
+    Response::new(Status::NotFound, Kind::Text, b"Not found\n".to_vec())
+}
+
+/// Goes to the home page, with this as the session's cookie.
+pub fn goes_home(id: &[u8], seconds: usize) -> Response
+    ensures { result ≡ specs.goes_home id.now seconds }
+{
+    let mut response = Response::redirect(b"/");
+    response.set_session(id, seconds);
+    response
+}

@@ -1,0 +1,203 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Answers {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.bits use big_endian
+use Rattle.hash.crate.needs {𝓁} as goal
+from Rattle.core.specs.Lemmas.Auto use with_lists
+from Rattle.hash.crate.proofs.Blocks use absorb-none, absorb-step, digest-finish, hmac-is
+from Rattle.hash.crate.proofs.Rules use default_tactic
+from Rattle.hash.crate.proofs.Words use
+    added-is, at, fill, mixed-length, round-of, shifted-is, xored-bytes
+from Rattle.hash.specs.Pbkdf2 use first_round, hmac, keyed, more_rounds, pbkdf2, xored
+from Rattle.hash.specs.Sha256 use
+    absorb, add32, bytes_of, compress, finish, padding, round, rounds, sha256, shifted, word
+from RattleLanguage.Target use address_space
+from native.List use drop, get_elem?-eq-get_or, length, length-append, replicate
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub derived-key_of-returns-then-eq : goal.derived-key_of-returns-then-eq-goal
+derived-key_of-returns-then-eq known = grind (default_tactic, with_lists)
+
+pub sha256-round-returns : goal.sha256-round-returns-goal
+sha256-round-returns known =
+    rw (known.wrapping_add-3.ensures.value, known.wrapping_add-4.ensures.value, known.wrapping_add-one.ensures.value,
+        known.wrapping_add-two.ensures.value, known.wrapping_add-2.ensures.value, known.wrapping_add.ensures.value,
+        known.s0.is, known.s1.is, known.rotate_right.ensures.value, known.rotate_right-2.ensures.value,
+        known.rotate_right-3.ensures.value, known.rotate_right-4.ensures.value, known.rotate_right-5.ensures.value,
+        known.rotate_right-6.ensures.value)
+      (sym (round-of known.args.v _ _ _ _ _ _ _ _ known.args.sum
+        (at known.args.v 0 known.element-v.is) (at known.args.v 1 known.element-v-2.is) (at known.args.v 2 known.element-v-3.is) (at known.args.v 3 known.element-v-4.is) (at known.args.v 4 known.element-v-5.is) (at known.args.v 5 known.element-v-6.is) (at known.args.v 6 known.element-v-7.is) (at known.args.v 7 known.element-v-8.is)))
+
+pub sha256-shift-returns : goal.sha256-shift-returns-goal
+sha256-shift-returns known =
+    rw (shifted-is known.args.w known.ranges.w-length, at known.args.w 0 known.element-w.is, at known.args.w 1 known.element-w-2.is, at known.args.w 2 known.element-w-3.is, at known.args.w 3 known.element-w-4.is, at known.args.w 4 known.element-w-5.is, at known.args.w 5 known.element-w-6.is, at known.args.w 6 known.element-w-7.is, at known.args.w 7 known.element-w-8.is, at known.args.w 8 known.element-w-9.is, at known.args.w 9 known.element-w-10.is, at known.args.w 10 known.element-w-11.is, at known.args.w 11 known.element-w-12.is, at known.args.w 12 known.element-w-13.is, at known.args.w 13 known.element-w-14.is, at known.args.w 14 known.element-w-15.is, at known.args.w 15 known.element-w-16.is, known.next.ensures.value)
+      refl
+
+pub sha256-add-returns : goal.sha256-add-returns-goal
+sha256-add-returns known =
+    rw (added-is known.args.one known.args.other known.ranges.one-length known.ranges.other-length,
+        at known.args.one 0 known.element-one.is, at known.args.one 1 known.element-one-2.is, at known.args.one 2 known.element-one-3.is, at known.args.one 3 known.element-one-4.is, at known.args.one 4 known.element-one-5.is, at known.args.one 5 known.element-one-6.is, at known.args.one 6 known.element-one-7.is, at known.args.one 7 known.element-one-8.is, at known.args.other 0 known.element-other.is, at known.args.other 1 known.element-other-2.is, at known.args.other 2 known.element-other-3.is, at known.args.other 3 known.element-other-4.is, at known.args.other 4 known.element-other-5.is, at known.args.other 5 known.element-other-6.is, at known.args.other 6 known.element-other-7.is, at known.args.other 7 known.element-other-8.is,
+        known.wrapping_add.ensures.value, known.wrapping_add-2.ensures.value, known.wrapping_add-3.ensures.value, known.wrapping_add-4.ensures.value, known.wrapping_add-5.ensures.value, known.wrapping_add-6.ensures.value, known.wrapping_add-7.ensures.value, known.wrapping_add-8.ensures.value)
+      refl
+
+pub sha256-word_at-returns : goal.sha256-word_at-returns-goal
+sha256-word_at-returns known =
+    rw (at known.args.bytes.now known.args.at known.element-bytes.is,
+        at known.args.bytes.now (known.args.at + 1) known.element-bytes-2.is,
+        at known.args.bytes.now (known.args.at + 2) known.element-bytes-3.is,
+        at known.args.bytes.now (known.args.at + 3) known.element-bytes-4.is)
+      known.from_be_bytes.ensures.value.0
+
+rounds-step : (constant : ℕ) (rest v w : List ℕ)
+    → rounds (constant ∷ rest) v w ≡ rounds rest (round v (add32 constant (word w 0))) (shifted w)
+unfolding rounds
+rounds-step constant rest v w = refl
+
+rounds-none : (v w : List ℕ) → rounds [] v w ≡ v
+unfolding rounds
+rounds-none v w = refl
+
+pub sha256-compress-loop-constant-preserved : goal.sha256-compress-loop-constant-preserved-goal
+sha256-compress-loop-constant-preserved known =
+    let first = at known.loop-constant.w 0 known.element-w.is in
+    grind (default_tactic, rounds-step, first)
+
+pub sha256-compress-returns : goal.sha256-compress-returns-goal
+unfolding compress
+sha256-compress-returns known = grind (default_tactic, rounds-none)
+
+pub sha256-absorb-loop-rest-preserved : goal.sha256-absorb-loop-rest-preserved-goal
+sha256-absorb-loop-rest-preserved known =
+    let rest : known.index-rest.result.now ≡ drop 64 known.loop-rest.rest.now = grind default_tactic in
+    let fits : 64 ≤ length known.loop-rest.rest.now = rw (← known.len.ensures.value) known.loop-rest-test.is in
+    rw (rest, known.compress-state.ensures.value, known.block_of.ensures.value)
+      (sym (absorb-step known.loop-rest.state known.loop-rest.rest.now fits) ∙ known.loop-rest.invariant)
+
+pub sha256-absorb-returns : goal.sha256-absorb-returns-goal
+sha256-absorb-returns known =
+    let short : length known.loop-rest.rest.now < 64 = rw (← known.len.ensures.value) known.loop-rest-test.is in
+    sym (absorb-none known.loop-rest.state known.loop-rest.rest.now short) ∙ known.loop-rest.invariant
+
+pub sha256-padded-zeros-preserved : goal.sha256-padded-zeros-preserved-goal
+sha256-padded-zeros-preserved known =
+    let left = known.zeros.result - (known.zeros-2.zeros-counter + 1) in
+    let next : (known.zeros-2.zeros-counter + 1) % address_space known.target ≡ known.zeros-2.zeros-counter + 1 = grind default_tactic in
+    let count : known.zeros.result - known.zeros-2.zeros-counter ≡ suc left = omega known.zeros-test.is in
+    rw (next, known.push-2.ensures.value)
+      (fill known.zeros-2.out left ∙ ap (λ it. known.zeros-2.out ++ replicate it 0) (sym count)
+        ∙ known.zeros-2.invariant)
+
+pub sha256-padded-returns : goal.sha256-padded-returns-goal
+unfolding padding replicate
+sha256-padded-returns known =
+    let message = known.args.message.now in
+    let done : known.zeros.result - known.zeros-2.zeros-counter ≡ 0 = omega known.zeros-test.is in
+    let count : known.count.result ≡ known.args.before + length message =
+      known.count.is ∙ ap (λ it. known.args.before + it) known.len.ensures.value in
+    let zeros : known.zeros.result ≡ (119 - (known.args.before + length message) % 64) % 64 =
+      known.zeros.is ∙ ap (λ it. (119 - it % 64) % 64) count in
+    let last : known.to_be_bytes.result ≡ big_endian 8 ((known.args.before + length message) * 8 % 2 ^ 64) =
+      known.to_be_bytes.ensures.value ∙ ap (big_endian 8) known.wrapping_mul.ensures.value
+      ∙ ap (λ it. big_endian 8 (it * 8 % 2 ^ 64)) count in
+    let out : known.zeros-2.out
+        ≡ (message ++ [ 128 ]) ++ replicate ((119 - (known.args.before + length message) % 64) % 64) 0 =
+      sym (append-nil known.zeros-2.out) ∙ ap (λ it. known.zeros-2.out ++ replicate it 0) (sym done)
+      ∙ known.zeros-2.invariant ∙ ap (λ it. (message ++ [ 128 ]) ++ replicate it 0) zeros in
+    let whole : known.borrow-extend_from_slice.new ≡ known.zeros-2.out ++ known.to_be_bytes.result =
+      grind default_tactic in
+    whole ∙ rw (out, last) (grind only append_assoc)
+
+pub sha256-finish-returns : goal.sha256-finish-returns-goal
+unfolding finish
+sha256-finish-returns known =
+    let bytes : known.deref.result.now ≡ known.padded.result = grind default_tactic in
+    known.absorb.ensures.value
+    ∙ ap (λ it. absorb (length it / 64) known.args.state it) (bytes ∙ known.padded.ensures.value)
+
+pub sha256-sha256-returns : goal.sha256-sha256-returns-goal
+unfolding sha256
+sha256-sha256-returns known = known.bytes_of.ensures.value ∙ ap bytes_of known.finish.ensures.value
+
+pub pbkdf2-key_block-loop-block-preserved : goal.pbkdf2-key_block-loop-block-preserved-goal
+pbkdf2-key_block-loop-block-preserved known =
+    let block = known.loop-block.block in
+    let new = known.borrow-push.new in
+    let short : length block < 64 = rw (← known.len-2.ensures.value) known.loop-block-test.is in
+    let size : length new ≡ length block + 1 = ap length known.push.ensures.value ∙ length-append block [ 0 ] in
+    let count : 64 - length block ≡ suc (64 - length new) = omega (size, short) in
+    (omega (size, short),
+      ap (λ it. it ++ replicate (64 - length new) 0) known.push.ensures.value ∙ fill block (64 - length new)
+      ∙ ap (λ it. block ++ replicate it 0) (sym count) ∙ known.loop-block.invariant.1)
+
+pub pbkdf2-keyed-block_of-requires : goal.pbkdf2-keyed-block_of-requires-goal
+pbkdf2-keyed-block_of-requires known =
+    let same : known.deref.result.now ≡ known.mixed.result = grind default_tactic in
+    let size : length known.deref.result.now ≡ 64 =
+      ap length (same ∙ known.mixed.ensures.value) ∙ mixed-length known.args.mark known.args.block.now
+      ∙ known.requires in
+    omega size
+
+pub pbkdf2-pbkdf2-rounds-init : goal.pbkdf2-pbkdf2-rounds-init-goal
+unfolding pbkdf2
+pbkdf2-pbkdf2-rounds-init known =
+    let password = known.args.password.now in
+    let block = known.key_block-block.result in
+    let one : known.deref.result.now ≡ block = grind default_tactic in
+    let two : known.deref-2.result.now ≡ block = grind default_tactic in
+    let salted : known.deref-3.result.now ≡ known.args.salt.now ++ [ 0, 0, 0, 1 ] = grind default_tactic in
+    let inner : known.deref-4.result.now ≡ known.bytes_of.result = grind default_tactic in
+    let first : bytes_of known.finish-last.result ≡ first_round password known.args.salt.now =
+      rw (known.finish-last.ensures.value, known.keyed-2.ensures.value, two, inner, known.bytes_of.ensures.value,
+          known.finish.ensures.value, known.keyed.ensures.value, one, salted)
+        (sym (hmac-is password (known.args.salt.now ++ [ 0, 0, 0, 1 ]) block known.key_block-block.ensures.value
+          known.key_block-block.ensures.len)) in
+    ap (λ it. more_rounds (known.args.rounds - 1) password it it) first
+
+rounds-next : (count : ℕ) (password last key : List ℕ)
+    → more_rounds (suc count) password last key
+      ≡ more_rounds count password (hmac password last) (xored key (hmac password last))
+unfolding more_rounds
+rounds-next count password last key = refl
+
+rounds-done : (password last key : List ℕ) → more_rounds 0 password last key ≡ key
+unfolding more_rounds
+rounds-done password last key = refl
+
+pub pbkdf2-pbkdf2-rounds-preserved : goal.pbkdf2-pbkdf2-rounds-preserved-goal
+pbkdf2-pbkdf2-rounds-preserved known =
+    let password = known.args.password.now in
+    let block = known.key_block-block.result in
+    let last = known.rounds.last in
+    let left = known.args.rounds - (known.rounds.rounds-counter + 1) in
+    let one : known.deref.result.now ≡ block = grind default_tactic in
+    let two : known.deref-2.result.now ≡ block = grind default_tactic in
+    let next : (known.rounds.rounds-counter + 1) % address_space known.target ≡ known.rounds.rounds-counter + 1 = grind default_tactic in
+    let count : known.args.rounds - known.rounds.rounds-counter ≡ suc left = omega known.rounds-test.is in
+    let inner : known.keyed.result ≡ keyed 0x36 block = known.keyed.ensures.value ∙ ap (keyed 0x36) one in
+    let outer : known.keyed-2.result ≡ keyed 0x5c block = known.keyed-2.ensures.value ∙ ap (keyed 0x5c) two in
+    let small_last = λ (i : ℕ) (inside : i < 8).
+      known.ranges-rounds.last-items i (word last i)
+        (get_elem?-eq-get_or last 0 (rw known.ranges-rounds.last-length inside)) in
+    let small_inner = λ (i : ℕ) (inside : i < 8).
+      known.compress.range-items i (word known.compress.result i)
+        (get_elem?-eq-get_or known.compress.result 0 (rw known.compress.range-length inside)) in
+    let hashed : hmac password (bytes_of last) ≡ bytes_of known.compress-last.result =
+      hmac-is password (bytes_of last) block known.key_block-block.ensures.value known.key_block-block.ensures.len
+      ∙ rw (← inner, ← outer, digest-finish known.keyed.result last known.ranges-rounds.last-length small_last,
+            ← known.digest_block.ensures.value, ← known.compress.ensures.value,
+            digest-finish known.keyed-2.result known.compress.result known.compress.range-length small_inner,
+            ← known.digest_block-2.ensures.value, ← known.compress-last.ensures.value) refl in
+    rw (next, known.xor-key.ensures.value, ← xored-bytes known.rounds.key known.compress-last.result, ← hashed)
+      (sym (rounds-next left password (bytes_of last) (bytes_of known.rounds.key))
+        ∙ ap (λ it. more_rounds it password (bytes_of last) (bytes_of known.rounds.key)) (sym count)
+        ∙ known.rounds.invariant)
+
+pub pbkdf2-pbkdf2-returns : goal.pbkdf2-pbkdf2-returns-goal
+pbkdf2-pbkdf2-returns known =
+    let password = known.args.password.now in
+    let done : known.args.rounds - known.rounds.rounds-counter ≡ 0 = omega known.rounds-test.is in
+    known.bytes_of-2.ensures.value
+    ∙ sym (rounds-done password (bytes_of known.rounds.last) (bytes_of known.rounds.key))
+    ∙ ap (λ it. more_rounds it password (bytes_of known.rounds.last) (bytes_of known.rounds.key)) (sym done)
+    ∙ known.rounds.invariant

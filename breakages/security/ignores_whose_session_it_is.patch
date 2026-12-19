@@ -1,0 +1,12 @@
+Refused at: firewall-impl-Firewall-is_open
+--- a/security/src/firewall.rt
++++ b/security/src/firewall.rt
+@@ -150,7 +150,7 @@
+         ensures { result ≡ specs.is_open self.now.now user secret.now self.now.sessions }
+     {
+         for session in &self.sessions {
+-            if session.user == user && is_fresh(self.now, session.since) && same_secret(&session.secret, secret) {
++            if is_fresh(self.now, session.since) && same_secret(&session.secret, secret) {
+                 return true;
+             }
+         }

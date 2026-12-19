@@ -1,0 +1,29 @@
+-- One turn of the loop that decodes a form's text.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.http.specs.Values use decode_from, decoded, hex_pair
+from native.List use drop, get_elem?
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, some
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+mod _ (text out whole : List ℕ) (i : ℕ) {b : ℕ} (at : get_elem? text i ≡ some b) where
+  pub decode-skips : (skip left : ℕ) → 0 < skip → left ≡ skip - 1
+      → out ++ decode_from skip (drop i text) ≡ whole → out ++ decode_from left (drop (i + 1) text) ≡ whole
+  decode-skips zero _ some_left _ _ = absurd (omega only some_left)
+  decode-skips (suc skip) left _ is so_far =
+      let same_left : left ≡ skip = omega in
+      ap (λ n. out ++ decode_from n (drop (i + 1) text)) same_left
+      ∙ ap (λ it. out ++ decode_from (suc skip) it) (sym (drop_next text i at))
+      ∙ so_far
+
+  pub decode-reads : (pair : Option ℕ) (value skip : ℕ) → pair ≡ hex_pair (drop (i + 1) text)
+      → decoded b pair ≡ (value, skip) → out ++ decode_from 0 (drop i text) ≡ whole
+      → (out ++ [ value ]) ++ decode_from skip (drop (i + 1) text) ≡ whole
+  decode-reads pair value skip pair_is is so_far =
+      let rest = drop (i + 1) text in
+      let now : decoded b (hex_pair rest) ≡ (value, skip) = ap (decoded b) (sym pair_is) ∙ is in
+      append_assoc out [ value ] (decode_from skip rest)
+      ∙ ap (λ it. out ++ it.0 ∷ decode_from it.1 rest) (sym now)
+      ∙ ap (λ it. out ++ decode_from 0 it) (sym (drop_next text i at))
+      ∙ so_far

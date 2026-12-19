@@ -1,7 +1,8 @@
 //! From a request to its response.
 
 use crate::app::{App, Flow};
-use http::{Kind, Request, Response, Status};
+use hash::Attempt;
+use http::{Kind, Request, Response, Status, is_same_origin, same};
 use router::{Access, Outcome};
 
 /// The target without its query.
@@ -49,10 +50,23 @@ fn allows<A: App>(app: &A, route: usize, request: &Request) -> bool
     }
 }
 
-/// Answers one request.
-pub fn handle<A: App>(app: &A, request: Request) -> Response
-    ensures { specs.IsAnswer (A-App.app app.now) (A-App.Answers app.now) request result }
+/// The password whose key the answer to this request will need.
+pub fn attempt_of<A: App>(app: &A, request: &Request) -> Option<Attempt> {
+    if !is_same_origin(request) {
+        return None;
+    }
+    match app.table().dispatch(&request.method, path_of(&request.target)) {
+        Outcome::Found(route, _) => app.attempt(route, request),
+        _ => None,
+    }
+}
+
+/// Answers one request. Whatever the middleware does, a request from another site changes nothing.
+pub fn handle<A: App>(app: &mut A, request: Request) -> Response
+    ensures unforged { specs.is_ours request ≡ false → app.new ≡ app.old }
+    ensures answer { specs.IsAnswer (A-App.app app.old) (A-App.Answers app.old) request app.old result app.new }
 {
+    let is_ours = is_same_origin(&request);
     let request = match run_chain(app, request) {
         Flow::GoesOn(request) => request,
         Flow::Stops(response) => return response,
@@ -61,10 +75,12 @@ pub fn handle<A: App>(app: &A, request: Request) -> Response
         Outcome::NotFound => plain(Status::NotFound, b"Not found\n"),
         Outcome::MethodNotAllowed => plain(Status::MethodNotAllowed, b"Method not allowed\n"),
         Outcome::Found(route, values) => {
-            if allows(app, route, &request) {
-                app.answer(route, &request, &values)
-            } else {
+            if !allows(app, route, &request) {
                 plain(Status::Forbidden, b"Forbidden\n")
+            } else if !is_ours && !same(&request.method, b"GET") {
+                plain(Status::Forbidden, b"Cross-site request\n")
+            } else {
+                app.answer(route, &request, &values)
             }
         }
     }

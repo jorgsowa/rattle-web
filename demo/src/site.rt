@@ -23,7 +23,9 @@ fn word(text: &[u8]) -> Segment
 impl Site {
     /// Returns nothing if two routes are ambiguous.
     #[total]
-    pub fn new(token: &[u8]) -> Option<Site> {
+    pub fn new(token: &[u8]) -> Option<Site>
+        ensures { elim result [ None ↦ Unit | Some site ↦ site.credential ≡ specs.credential_of token.now ] }
+    {
         let mut routes = Vec::new();
         routes.push(Route::new(b"GET", vec![word(b"")], Access::Public)?);
         routes.push(Route::new(b"GET", vec![word(b"posts"), Segment::Param(b"id".to_vec())], Access::Public)?);
@@ -43,7 +45,11 @@ impl Site {
 
 impl App for Site {
     ghost app = { λ it. specs.app it.credential };
-    ghost Answers = { λ _ _ _ _ response. specs.IsPage response };
+    ghost Answers = { λ before _ _ _ response after. specs.IsPage response × (after ≡ before) };
+    ghost begun = { λ it _ _. it };
+
+    #[total]
+    fn begin(&mut self, _now: u64, _secret: &[u8]) {}
 
     #[total]
     fn table(&self) -> &Table {
@@ -75,7 +81,7 @@ impl App for Site {
     }
 
     #[total]
-    fn answer(&self, route: usize, request: &Request, values: &[Vec<u8>]) -> Response {
+    fn answer(&mut self, route: usize, request: &Request, values: &[Vec<u8>]) -> Response {
         match route {
             0 => pages::home(),
             1 => pages::post(if values.is_empty() { b"" } else { &values[0] }),

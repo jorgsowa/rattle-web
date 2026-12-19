@@ -4,7 +4,7 @@ const get = (path, ...headers) => [`GET ${path} HTTP/1.1`, HOST, ...headers, '',
 
 export function post(path, body) {
   const length = new TextEncoder().encode(body).length;
-  return [`POST ${path} HTTP/1.1`, HOST, `Content-Length: ${length}`, '', body].join('\n');
+  return [`POST ${path} HTTP/1.1`, HOST, 'Sec-Fetch-Site: same-origin', `Content-Length: ${length}`, '', body].join('\n');
 }
 
 export const examples = [

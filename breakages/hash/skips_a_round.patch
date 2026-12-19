@@ -1,0 +1,12 @@
+Refused at: hash/proofs/Answers.antt:155
+--- a/hash/src/pbkdf2.rt
++++ b/hash/src/pbkdf2.rt
+@@ -61,7 +61,7 @@
+     salted.extend_from_slice(&[0, 0, 0, 1]);
+     let mut last = finish(outer, BLOCK, &bytes_of(finish(inner, BLOCK, &salted)));
+     let mut key = last;
+-    'rounds: for _ in 1..rounds {
++    'rounds: for _ in 2..rounds {
+         last = compress(outer, digest_block(compress(inner, digest_block(last))));
+         key = xor(key, last);
+     }

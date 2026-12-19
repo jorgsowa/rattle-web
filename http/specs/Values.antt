@@ -1,0 +1,113 @@
+-- Cookies, forms and local paths, as functions of the bytes that a browser sent.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from Rattle.http.specs.Parse use Header, all_are, same, split, trim, values_of, within
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from text.TextBytes use bytes
+
+-- ---- Paths on this site
+
+-- Printable ASCII but the backslash, which browsers read as a slash.
+abbrev pub is_path_byte : ℕ → Bool
+is_path_byte b = within 33 126 b && not (eqb b 92)
+
+abbrev pub starts_with_slash : List ℕ → Bool
+starts_with_slash [] = false
+starts_with_slash (b ∷ _) = eqb b 47
+
+-- One slash first, since two would name another host.
+abbrev pub is_local : (path : List ℕ) → Bool
+is_local [] = false
+is_local (b ∷ rest) = eqb b 47 && not (starts_with_slash rest) && all_are is_path_byte (b ∷ rest)
+
+abbrev pub safe_path : (path : List ℕ) → List ℕ
+safe_path path = cond (is_local path) path (bytes "/")
+
+-- ---- Lists of NAME=VALUE
+
+abbrev pub value_if : (name : List ℕ) → Option (List ℕ × List ℕ) → Option (List ℕ)
+value_if _ none = none
+value_if name (some (key, value)) = cond (same key name) (some value) none
+
+abbrev pub value_in : (name part : List ℕ) → Option (List ℕ)
+value_in name part = value_if name (split 61 (trim part))
+
+abbrev pub or_else : Option (List ℕ) → Option (List ℕ) → Option (List ℕ)
+or_else none other = other
+or_else (some value) _ = some value
+
+-- The first value of this name, where `part` is what has been read of the part before the next mark.
+abbrev pub find_value : (mark : ℕ) → (name part text : List ℕ) → Option (List ℕ)
+find_value _ name part [] = value_in name part
+find_value mark name part (b ∷ rest) =
+    cond (eqb b mark) (or_else (value_in name part) (find_value mark name [] rest))
+      (find_value mark name (part ++ [ b ]) rest)
+
+abbrev pub cookie_from : (name : List ℕ) → (sent : List (List ℕ)) → Option (List ℕ)
+cookie_from name [ text ] = find_value 59 name [] text
+cookie_from _ _ = none
+
+abbrev pub cookie : (name : List ℕ) → List Header → Option (List ℕ)
+cookie name headers = cookie_from name (values_of (bytes "cookie") headers)
+
+-- ---- Forms
+
+abbrev pub hex_value : (b : ℕ) → Option ℕ
+hex_value b =
+    cond (within 48 57 b) (some (b - 48))
+      (cond (within 97 102 b) (some (b - 87)) (cond (within 65 70 b) (some (b - 55)) none))
+
+abbrev pub both : Option ℕ → Option ℕ → Option ℕ
+both none _ = none
+both (some _) none = none
+both (some high) (some low) = some (high * 16 + low)
+
+abbrev pub hex_pair : List ℕ → Option ℕ
+hex_pair [] = none
+hex_pair (_ ∷ []) = none
+hex_pair (high ∷ low ∷ _) = both (hex_value high) (hex_value low)
+
+-- What a byte stands for, and how many bytes after it belong to it. A malformed escape stays as it is.
+abbrev pub decoded : (b : ℕ) → Option ℕ → ℕ × ℕ
+decoded b none = (cond (eqb b 43) 32 b, 0)
+decoded b (some value) = cond (eqb b 37) (value, 2) (cond (eqb b 43) 32 b, 0)
+
+abbrev pub decode_from : (skip : ℕ) → List ℕ → List ℕ
+decode_from _ [] = []
+decode_from (suc skip) (_ ∷ rest) = decode_from skip rest
+decode_from zero (b ∷ rest) = (decoded b (hex_pair rest)).0 ∷ decode_from (decoded b (hex_pair rest)).1 rest
+
+abbrev pub decode_if : Option (List ℕ) → List ℕ
+decode_if none = []
+decode_if (some text) = decode_from 0 text
+
+-- The first field of this name in a form, or nothing.
+abbrev pub form : (name : List ℕ) → (body : List ℕ) → List ℕ
+form name body = decode_if (find_value 38 name [] body)
+
+-- ---- Numbers
+
+-- Reads at most eight digits, not counting zeros in front.
+abbrev pub number_from : (total : ℕ) → List ℕ → Option ℕ
+number_from total [] = some total
+number_from total (b ∷ rest) =
+    cond (leb 48 b && leb b 57 && leb total 9999999) (number_from (total * 10 + (b - 48)) rest) none
+
+abbrev pub hex_digit : ℕ → ℕ
+hex_digit n = cond (ltb n 10) (48 + n) (87 + n)
+
+abbrev pub hex_text : List ℕ → List ℕ
+hex_text [] = []
+hex_text (b ∷ rest) = hex_digit (b / 16) ∷ hex_digit (b % 16) ∷ hex_text rest
+
+-- ---- Where a request comes from
+
+abbrev pub is_only : (value : List ℕ) → (sent : List (List ℕ)) → Bool
+is_only value [ it ] = same it value
+is_only _ _ = false
+
+-- A browser says so only for a page of this site, and no script can make it lie.
+abbrev pub is_same_origin : List Header → Bool
+is_same_origin headers = is_only (bytes "same-origin") (values_of (bytes "sec-fetch-site") headers)

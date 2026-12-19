@@ -1,0 +1,12 @@
+Refused at: response-impl-Response-redirect
+--- a/http/src/response.rt
++++ b/http/src/response.rt
+@@ -143,7 +143,7 @@
+         ensures { result ≡ specs.redirect path.now }
+     {
+         let mut headers = Vec::new();
+-        headers.push((b"Location".to_vec(), safe_path(path).to_vec()));
++        headers.push((b"Location".to_vec(), path.to_vec()));
+         Response { status: Status::SeeOther, kind: Kind::Text, headers, body: Vec::new() }
+     }
+ 

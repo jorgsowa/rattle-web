@@ -1,0 +1,22 @@
+-- What a new row changes: its owner's texts, and nobody else's.
+from Prim.Native.Nat use ℕ
+from Rattle.store.specs.Table use Row, own
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Path use refl, ◌≡◌
+
+pub own-mine : (owner : ℕ) (rows : List Row) (text : List ℕ)
+    → own owner (rows ++ [ (owner, text) ]) ≡ own owner rows ++ [ text ]
+own-mine owner [] text = grind_qf
+own-mine owner ((who, first) ∷ rest) text =
+    let later = own-mine owner rest text in
+    grind_qf only later
+
+pub own-others : (owner other : ℕ) (rows : List Row) (text : List ℕ) → other ≢ owner
+    → own other (rows ++ [ (owner, text) ]) ≡ own other rows
+own-others owner other [] text apart = grind_qf
+own-others owner other ((who, first) ∷ rest) text apart =
+    let later = own-others owner other rest text apart in
+    grind_qf only later

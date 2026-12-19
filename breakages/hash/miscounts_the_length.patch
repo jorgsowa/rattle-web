@@ -1,0 +1,12 @@
+Refused at: hash/proofs/Answers.antt:102
+--- a/hash/src/sha256.rt
++++ b/hash/src/sha256.rt
+@@ -124,7 +124,7 @@
+     'zeros: for _ in 0..zeros {
+         out.push(0);
+     }
+-    out.extend_from_slice(&(count as u64).wrapping_mul(8).to_be_bytes());
++    out.extend_from_slice(&(message.len() as u64).wrapping_mul(8).to_be_bytes());
+     out
+ }
+ 

@@ -1,0 +1,12 @@
+Refused at: pbkdf2-pbkdf2
+--- a/hash/src/pbkdf2.rt
++++ b/hash/src/pbkdf2.rt
+@@ -63,7 +63,7 @@
+     let mut key = last;
+     'rounds: for _ in 1..rounds {
+         last = compress(outer, digest_block(compress(inner, digest_block(last))));
+-        key = xor(key, last);
++        key = last;
+     }
+     bytes_of(key)
+ }

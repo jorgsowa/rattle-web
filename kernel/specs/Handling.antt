@@ -1,6 +1,8 @@
 -- What an application's answer to a request is.
 from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.http.specs.Parse use same
 from Rattle.http.specs.Serialize use Response
+from Rattle.http.specs.Values use is_same_origin
 from Rattle.http.types use
     Forbidden, MethodNotAllowed as NotAllowed, NotFound as Missing, Text, request-Request as Request,
     response-Status
@@ -11,8 +13,9 @@ from Rattle.router.types use
     Found, Guarded, MethodNotAllowed, NotFound, Public, table-Access as Access,
     table-Outcome as Outcome
 from native.Bool use eqb
-from std.Bool use Bool, cond, false, true
+from std.Bool use Bool, cond, false, true, ◌||◌
 from std.List use List, [], ◌∷◌
+from std.Logic use ◌↔◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 from text.TextBytes use bytes
@@ -29,9 +32,16 @@ pub record App : Type 0 where
   pub middleware : ℕ → Request → Flow {Request = Request} {Response = Response}
   pub accepts : (guard : ℕ) → Request → Bool
 
--- What an application promises of each handler's response.
-abbrev pub Promise : Type 1
-Promise = (route : ℕ) → Request → (values : List (List ℕ)) → Response → Type 0
+-- What an application promises of each handler's response, and of what it is afterwards.
+abbrev pub Promise : Type 0 → Type 1
+Promise State = (route : ℕ) → Request → (values : List (List ℕ)) → Response → (after : State) → Type 0
+
+-- Whether the request came from one of this site's own pages.
+abbrev pub is_ours : Request → Bool
+is_ours request = is_same_origin request.headers
+
+abbrev pub is_get : Request → Bool
+is_get request = same request.method (bytes "GET")
 
 -- A route that is neither public nor accepted by its own guard is closed, and so is one that isn't there.
 abbrev pub allowed_by : (accepts : (guard : ℕ) → Request → Bool) → Option Access → Request → Bool
@@ -55,24 +65,40 @@ path_of (b ∷ rest) = cond (eqb b 63) [] (b ∷ path_of rest)
 abbrev pub plain : response-Status → List ℕ → Response
 plain status body = record { status = status; kind = Text; headers = []; body = body }
 
--- A handler answers only if its route allows the request.
-abbrev pub IsGuarded : Promise → (allowed : Bool) (route : ℕ) → Request → List (List ℕ) → Response → Type 0
-IsGuarded Answers true route request values response = Answers route request values response
-IsGuarded _ false _ _ _ response = response ≡ plain Forbidden (bytes "Forbidden\n")
+-- The application gives this response itself, with no handler, and stays as it was.
+abbrev pub IsFixed : {State : Type 0} → (fixed : Response) → (before : State) → Response → (after : State) → Type 0
+IsFixed fixed before response after = (response ≡ fixed) × (after ≡ before)
 
-abbrev pub IsAnswerTo : App → Promise → Request → Outcome → Response → Type 0
-IsAnswerTo _ _ _ NotFound response = response ≡ plain Missing (bytes "Not found\n")
-IsAnswerTo _ _ _ MethodNotAllowed response = response ≡ plain NotAllowed (bytes "Method not allowed\n")
-IsAnswerTo app Answers request (Found route values) response =
-    IsGuarded Answers (allows app route request) route request values response
+-- A handler answers only if its route allows the request, and if this site sent it or it only reads.
+abbrev pub IsGuarded : {State : Type 0} → Promise State → (allowed unforged : Bool) (route : ℕ) → Request
+    → List (List ℕ) → (before : State) → Response → (after : State) → Type 0
+IsGuarded Answers true true route request values _ response after = Answers route request values response after
+IsGuarded _ true false _ _ _ before response after =
+    IsFixed (plain Forbidden (bytes "Cross-site request\n")) before response after
+IsGuarded _ false _ _ _ _ before response after =
+    IsFixed (plain Forbidden (bytes "Forbidden\n")) before response after
 
-abbrev pub IsAnswerAfter : App → Promise → Flow {Request = Request} {Response = Response} → Response → Type 0
-IsAnswerAfter _ _ (stops early) response = response ≡ early
-IsAnswerAfter app Answers (goes_on request) response =
+-- `ours` is `is_ours` of the request as it was before any middleware.
+abbrev pub IsAnswerTo : {State : Type 0} → App → Promise State → (ours : Bool) → Request → Outcome
+    → (before : State) → Response → (after : State) → Type 0
+IsAnswerTo _ _ _ _ NotFound before response after =
+    IsFixed (plain Missing (bytes "Not found\n")) before response after
+IsAnswerTo _ _ _ _ MethodNotAllowed before response after =
+    IsFixed (plain NotAllowed (bytes "Method not allowed\n")) before response after
+IsAnswerTo app Answers ours request (Found route values) before response after =
+    IsGuarded Answers (allows app route request) (ours || is_get request) route request values before response after
+
+-- The outcome is the only right one, so an answer depends on nothing else.
+abbrev pub IsAnswerAfter : {State : Type 0} → App → Promise State → (ours : Bool)
+    → Flow {Request = Request} {Response = Response} → (before : State) → Response → (after : State) → Type 0
+IsAnswerAfter _ _ _ (stops early) before response after = IsFixed early before response after
+IsAnswerAfter app Answers ours (goes_on request) before response after =
     (outcome : Outcome)
-    × IsRight app.routes request.method (path_of request.target) outcome
-    × IsAnswerTo app Answers request outcome response
+    × ((other : Outcome) → (outcome ≡ other) ↔ IsRight app.routes request.method (path_of request.target) other)
+    × IsAnswerTo app Answers ours request outcome before response after
 
-abbrev pub IsAnswer : App → Promise → Request → Response → Type 0
-IsAnswer app Answers request response =
-    IsAnswerAfter app Answers (run_chain app.middleware (counted 0 app.middleware_count) request) response
+abbrev pub IsAnswer : {State : Type 0} → App → Promise State → Request
+    → (before : State) → Response → (after : State) → Type 0
+IsAnswer app Answers request before response after =
+    IsAnswerAfter app Answers (is_ours request)
+      (run_chain app.middleware (counted 0 app.middleware_count) request) before response after

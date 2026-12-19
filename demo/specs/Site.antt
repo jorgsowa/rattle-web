@@ -10,7 +10,7 @@ from Rattle.router.specs.Table use Route
 from Rattle.router.types use Guarded, Literal, Param, Public, pattern-Segment as Segment
 from native.Bool use eqb
 from std.Bool use Bool, cond, false, ◌||◌
-from std.List use List, [], ◌∷◌
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Path use ◌≡◌
 from text.TextBytes use bytes
 
@@ -26,6 +26,10 @@ routes =
       record { method = bytes "GET"; pattern = [ Literal (bytes "contact") ]; access = Public },
       record { method = bytes "POST"; pattern = [ Literal (bytes "contact") ]; access = Public },
       record { method = bytes "GET"; pattern = [ Literal (bytes "admin") ]; access = Guarded 0 } ]
+
+-- The whole Authorization value that opens a site made with this token.
+abbrev pub credential_of : (token : List ℕ) → List ℕ
+credential_of token = bytes "Bearer " ++ token
 
 -- There is exactly one Authorization, and it is the site's credential.
 abbrev pub is_credential : (credential : List ℕ) → List (List ℕ) → Bool

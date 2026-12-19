@@ -2,8 +2,9 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.http.specs.Parse use Header, all_are, decimal, decimal_from, is_token, is_token_byte, is_value_byte
 from Rattle.http.specs.Serialize use
-    AreSendable, AreUnbroken, Response, decimal_text, digits_within, field_lines, head_lines,
-    is_unbroken, kind_text, may_send, status_text
+    AreSendable, AreUnbroken, IsSendable, Response, decimal_text, digits_within, field_lines, head_lines,
+    is_unbroken, kind_text, session_cookie, status_text
+from Rattle.http.specs.Values use is_local, is_path_byte
 from Rattle.http.types use
     BadRequest, ContentTooLarge, Forbidden, HeadersTooLarge, Html, MethodNotAllowed, NotFound,
     NotImplemented, SeeOther, Success, Text, VersionNotSupported, response-Kind as Kind,
@@ -112,12 +113,37 @@ kind-unbroken : (kind : Kind) → is_unbroken (bytes "Content-Type: " ++ kind_te
 kind-unbroken Html = refl
 kind-unbroken Text = refl
 
+cookie-unbroken : (id : List ℕ) (seconds : ℕ) → all_are is_token_byte id ≡ true
+    → is_unbroken (session_cookie id seconds) ≡ true
+cookie-unbroken id seconds are =
+    of_four (bytes "__Host-session=") id (bytes "; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=")
+      (decimal_text seconds) refl (unbroken-if is_token_byte refl refl id are) refl
+      (digits-unbroken seconds seconds omega)
+  where
+    of_four : (one two three four : List ℕ) → is_unbroken one ≡ true → is_unbroken two ≡ true
+        → is_unbroken three ≡ true → is_unbroken four ≡ true → is_unbroken (one ++ two ++ three ++ four) ≡ true
+    of_four one two three four is_one is_two is_three is_four =
+        unbroken-append (one ++ two ++ three) four
+          (unbroken-append (one ++ two) three (unbroken-append one two is_one is_two) is_three) is_four
+
+field-unbroken : (name value : List ℕ) → IsSendable name value
+    → (is_unbroken name ≡ true) × (is_unbroken value ≡ true)
+field-unbroken name value (inl may) =
+    (unbroken-if is_token_byte refl refl name grind_qf, unbroken-if is_value_byte refl refl value grind_qf)
+field-unbroken name value (inr (inl (name_is, local))) =
+    (rw name_is refl, unbroken-if is_path_byte refl refl value (local-bytes value local))
+  where
+    local-bytes : (path : List ℕ) → is_local path ≡ true → all_are is_path_byte path ≡ true
+    local-bytes [] _ = refl
+    local-bytes (b ∷ rest) is = grind_qf
+field-unbroken name value (inr (inr (name_is, id, seconds, are, value_is))) =
+    (rw name_is refl, ap is_unbroken value_is ∙ cookie-unbroken id seconds are)
+
 fields-unbroken : (headers : List Header) (after : List (List ℕ))
     → AreSendable headers → AreUnbroken after → AreUnbroken (field_lines headers ++ after)
 fields-unbroken [] after _ is = is
 fields-unbroken ((name, value) ∷ rest) after (may, later) is =
-    let name_is : is_unbroken name ≡ true = unbroken-if is_token_byte refl refl name grind_qf in
-    let value_is : is_unbroken value ≡ true = unbroken-if is_value_byte refl refl value grind_qf in
+    let (name_is, value_is) = field-unbroken name value may in
     (unbroken-append (name ++ bytes ": ") value (unbroken-append name (bytes ": ") name_is refl) value_is,
       fields-unbroken rest after later is)
 
@@ -126,7 +152,7 @@ head-unbroken response are =
     (status-unbroken response.status,
       fields-unbroken response.headers _ are
         (kind-unbroken response.kind,
-          (refl, (unbroken-append (bytes "Content-Length: ") (decimal_text n) refl (digits-unbroken n n omega), (refl, tt)))))
+          (refl, (refl, (refl, (refl, (unbroken-append (bytes "Content-Length: ") (decimal_text n) refl (digits-unbroken n n omega), (refl, tt))))))))
   where
     n : ℕ
     n = length response.body

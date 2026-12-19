@@ -7,6 +7,7 @@ from Rattle.http.specs.Parse use
     all_are, cut, decimal, decimal_from, is_digit, is_target_byte, is_token_byte, is_value_byte,
     lower, parse, read_headers, same, split, trim_back, trim_front, with_head
 from Rattle.http.specs.Serialize use field_lines, status_text, with_breaks
+from Rattle.http.specs.Values use decode_from, find_value, hex_text, is_path_byte, number_from
 from Rattle.http.specs.Scan use Seen, after_headers, longer_by, split_after
 from native.List use drop, length, take
 from std.Bool use true, ◌&&◌
@@ -49,6 +50,28 @@ bytes-trim = record {
       × (trim_back rest ≡ trim_back (take (now.end - now.start) rest));
   loop-end-measure = λ now. now.end;
 }
+
+abbrev pub response-is_cookie_text : goal.response-is_cookie_text-given {0}
+response-is_cookie_text = record {
+  loop-b = λ now. all_are is_token_byte now.text.now ≡ all_are is_token_byte now.b-iterator }
+
+abbrev pub values-is_local : goal.values-is_local-given {0}
+values-is_local = record { loop-b = λ now. all_are is_path_byte now.path.now ≡ all_are is_path_byte now.b-iterator }
+
+abbrev pub values-find_value : goal.values-find_value-given {0}
+values-find_value = record {
+  loop-b = λ now.
+      find_value now.mark now.name.now [] now.text.now ≡ find_value now.mark now.name.now now.part now.b-iterator }
+
+abbrev pub values-decode : goal.values-decode-given {0}
+values-decode = record {
+  loop-i = λ now. now.out ++ decode_from now.skip (drop now.i now.text.now) ≡ decode_from 0 now.text.now }
+
+abbrev pub values-number : goal.values-number-given {0}
+values-number = record { loop-b = λ now. number_from now.total now.b-iterator ≡ number_from 0 now.digits.now }
+
+abbrev pub values-hex_text : goal.values-hex_text-given {0}
+values-hex_text = record { loop-b = λ now. now.out ++ hex_text now.b-iterator ≡ hex_text now.bytes.now }
 
 abbrev pub line-cut : goal.line-cut-given {0}
 line-cut = record {

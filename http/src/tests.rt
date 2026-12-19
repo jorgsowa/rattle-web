@@ -1,6 +1,9 @@
 //! Ordinary tests, with malformed and hostile input.
 
-use crate::{Kind, Limits, Outcome, Reason, Request, Response, Status, parse, same_secret};
+use crate::{
+    Kind, Limits, Outcome, Reason, Request, Response, Status, cookie, form, hex_text, is_same_origin, number, parse,
+    safe_path, same_secret,
+};
 
 fn limits() -> Limits {
     Limits { max_line: 40, max_headers: 3, max_body: 8 }
@@ -108,12 +111,62 @@ fn never_sends_a_broken_header() {
     assert!(!response.add_header(b"X-A", b"1\r\nSet-Cookie: a"));
     assert!(!response.add_header(b"X-A\r\nB", b"1"));
     assert!(!response.add_header(b"", b"1"));
-    for name in [&b"Content-LENGTH"[..], b"transfer-encoding", b"Connection", b"Content-Type", b"X-Content-Type-Options"] {
+    for name in [&b"Content-LENGTH"[..], b"transfer-encoding", b"Connection", b"Content-Type", b"X-Content-Type-Options", b"Location", b"Set-Cookie", b"content-security-policy"] {
         assert!(!response.add_header(name, b"1"));
     }
     assert!(response.add_header(b"X-A", b"1"));
     assert!(
         response.serialize()
-            == b"HTTP/1.1 200 OK\r\nX-A: 1\r\nContent-Type: text/plain; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi"
+            == b"HTTP/1.1 200 OK\r\nX-A: 1\r\nContent-Type: text/plain; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'\r\nReferrer-Policy: same-origin\r\nCache-Control: no-store\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi"
     );
+}
+
+#[test]
+#[partial]
+fn redirects_only_to_this_site() {
+    for path in [&b"//evil.example"[..], b"https://evil.example/", b"/\\evil.example", b"/a\r\nSet-Cookie: a", b"notes", b""] {
+        assert!(safe_path(path) == b"/");
+    }
+    assert!(safe_path(b"/notes?page=2") == b"/notes?page=2");
+    let reply = Response::redirect(b"//evil.example").serialize();
+    assert!(reply.starts_with(b"HTTP/1.1 303 See Other\r\nLocation: /\r\n"));
+}
+
+#[test]
+#[partial]
+fn protects_the_session_cookie() {
+    let mut response = Response::new(Status::Success, Kind::Text, Vec::new());
+    assert!(!response.set_session(b"a; Domain=evil.example", 60) && !response.set_session(b"a\r\nb", 60));
+    assert!(response.set_session(b"0-ab", 60));
+    assert!(response.serialize().starts_with(
+        b"HTTP/1.1 200 OK\r\nSet-Cookie: __Host-session=0-ab; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=60\r\n"
+    ));
+}
+
+#[test]
+#[partial]
+fn reads_cookies_and_forms() {
+    let (request, _) = whole(b"GET / HTTP/1.1\r\nHost: x\r\nCookie: b=1; a=2;a=3\r\n\r\n");
+    assert!(cookie(&request, b"a") == Some(b"2".to_vec()) && cookie(&request, b"c") == None);
+    let (twice, _) = whole(b"GET / HTTP/1.1\r\nHost: x\r\nCookie: a=1\r\nCookie: a=2\r\n\r\n");
+    assert!(cookie(&twice, b"a") == None);
+    let mut sent = request;
+    sent.body = b"a=1+2%3d%&b=%zz%C3%a9&a=no".to_vec();
+    assert!(form(&sent, b"a") == b"1 2=%" && form(&sent, b"b") == b"%zz\xc3\xa9" && form(&sent, b"c") == b"");
+}
+
+#[test]
+#[partial]
+fn tells_requests_of_other_sites_apart() {
+    let (same, _) = whole(b"POST / HTTP/1.1\r\nHost: x\r\nSec-Fetch-Site: same-origin\r\n\r\n");
+    let (cross, _) = whole(b"POST / HTTP/1.1\r\nHost: x\r\nSec-Fetch-Site: cross-site\r\n\r\n");
+    let (silent, _) = whole(b"POST / HTTP/1.1\r\nHost: x\r\n\r\n");
+    assert!(is_same_origin(&same) && !is_same_origin(&cross) && !is_same_origin(&silent));
+}
+
+#[test]
+#[partial]
+fn writes_hexadecimal() {
+    assert!(hex_text(b"\x00\x9f\xff") == b"009fff");
+    assert!(number(b"042") == Some(42) && number(b"4x") == None && number(b"999999999999") == None);
 }

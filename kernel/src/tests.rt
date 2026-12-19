@@ -11,7 +11,10 @@ struct Traced {
 
 impl App for Traced {
     ghost app = { λ it. specs.traced it.table };
-    ghost Answers = { λ _. specs.traced_answers };
+    ghost Answers = { λ it. specs.traced_answers it };
+    ghost begun = { λ it _ _. it };
+
+    fn begin(&mut self, _now: u64, _secret: &[u8]) {}
 
     fn table(&self) -> &Table {
         &self.table
@@ -34,7 +37,7 @@ impl App for Traced {
         !request.body.is_empty()
     }
 
-    fn answer(&self, _route: usize, request: &Request, _values: &[Vec<u8>]) -> Response {
+    fn answer(&mut self, _route: usize, request: &Request, _values: &[Vec<u8>]) -> Response {
         Response::new(Status::Success, Kind::Text, request.target.clone())
     }
 }
@@ -52,7 +55,7 @@ fn traced() -> Traced {
 
 #[partial]
 fn reply(input: &[u8]) -> Option<Vec<u8>> {
-    respond(&traced(), &Limits { max_line: 100, max_headers: 5, max_body: 5 }, input)
+    respond(&mut traced(), &Limits { max_line: 100, max_headers: 5, max_body: 5 }, input)
 }
 
 #[partial]
@@ -79,7 +82,7 @@ fn a_stop_skips_the_rest() {
 fn a_guard_can_refuse() {
     let refused = reply(b"GET /x HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
     assert!(refused.starts_with(b"HTTP/1.1 403 ") && ends_with(&refused, b"Forbidden\n"));
-    let open = reply(b"PUT /x HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+    let open = reply(b"PUT /x HTTP/1.1\r\nHost: x\r\nSec-Fetch-Site: same-origin\r\n\r\n").unwrap();
     assert!(open.starts_with(b"HTTP/1.1 200 "));
 }
 
@@ -90,4 +93,14 @@ fn refuses_before_the_application() {
     assert!(reply(b"GET /x HTTP/1.1\nHost: x\n\n").unwrap().starts_with(b"HTTP/1.1 400 "));
     assert!(reply(b"POST /x/y HTTP/1.1\r\nHost: x\r\n\r\n").unwrap().starts_with(b"HTTP/1.1 404 "));
     assert!(reply(b"POST /x HTTP/1.1\r\nHost: x\r\n\r\n").unwrap().starts_with(b"HTTP/1.1 405 "));
+}
+
+#[test]
+#[partial]
+fn another_site_only_reads() {
+    let forged = reply(b"PUT /x HTTP/1.1\r\nHost: x\r\nSec-Fetch-Site: cross-site\r\n\r\n").unwrap();
+    assert!(forged.starts_with(b"HTTP/1.1 403 ") && ends_with(&forged, b"\r\n\r\nCross-site request\n"));
+    assert!(reply(b"PUT /x HTTP/1.1\r\nHost: x\r\n\r\n").unwrap() == forged);
+    let read = reply(b"GET /x HTTP/1.1\r\nHost: x\r\nSec-Fetch-Site: cross-site\r\nContent-Length: 1\r\n\r\na").unwrap();
+    assert!(ends_with(&read, b"\r\n\r\n/x012"));
 }

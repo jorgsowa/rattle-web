@@ -1,0 +1,23 @@
+Refused at: security/specs/Lemmas/Sessions.antt
+--- a/security/src/firewall.rt
++++ b/security/src/firewall.rt
+@@ -150,7 +150,7 @@
+         ensures { result ≡ specs.is_open self.now.now user secret.now self.now.sessions }
+     {
+         for session in &self.sessions {
+-            if session.user == user && is_fresh(self.now, session.since) && same_secret(&session.secret, secret) {
++            if is_fresh(self.now, session.since) && same_secret(&session.secret, secret) {
+                 return true;
+             }
+         }
+--- a/security/specs/Sessions.antt
++++ b/security/specs/Sessions.antt
+@@ -63,7 +63,7 @@
+ abbrev pub is_open : (now user : ℕ) → (secret : List ℕ) → List Session → Bool
+ is_open _ _ _ [] = false
+ is_open now user secret (session ∷ rest) =
+-    (eqb session.user user && is_fresh now session.since && same session.secret secret)
++    (is_fresh now session.since && same session.secret secret)
+     || is_open now user secret rest
+ 
+ abbrev pub session_id : (user : ℕ) → (secret : List ℕ) → List ℕ

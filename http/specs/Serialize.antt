@@ -1,6 +1,7 @@
 -- What a serialized response is. Its head is a list of lines, and no line has a CR or an LF in it.
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌
-from Rattle.http.specs.Parse use Header, all_are, is_token, is_value_byte, lower, same
+from Rattle.http.specs.Parse use Header, all_are, is_token, is_token_byte, is_value_byte, lower, same
+from Rattle.http.specs.Values use is_local, safe_path
 from Rattle.http.types use
     BadRequest, ContentTooLarge, Forbidden, HeadersTooLarge, Html, MethodNotAllowed, NotFound,
     NotImplemented, SeeOther, Success, Text, VersionNotSupported, response-Kind as Kind,
@@ -9,6 +10,7 @@ from native.Bool use eqb, ltb
 from native.List use length
 from std.Bool use Bool, cond, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 from text.TextBytes use bytes
 
@@ -28,7 +30,7 @@ abbrev pub kind_text : Kind → List ℕ
 kind_text Html = bytes "text/html; charset=utf-8"
 kind_text Text = bytes "text/plain; charset=utf-8"
 
--- Only the serializer may write these. They say where the message ends and how a browser reads it.
+-- An application can't write these itself. They say where the message ends and what a browser may do with it.
 abbrev pub is_reserved : (name : List ℕ) → Bool
 is_reserved name =
     same (lower name) (bytes "content-length")
@@ -36,13 +38,14 @@ is_reserved name =
     || same (lower name) (bytes "connection")
     || same (lower name) (bytes "content-type")
     || same (lower name) (bytes "x-content-type-options")
+    || same (lower name) (bytes "content-security-policy")
+    || same (lower name) (bytes "referrer-policy")
+    || same (lower name) (bytes "cache-control")
+    || same (lower name) (bytes "location")
+    || same (lower name) (bytes "set-cookie")
 
 abbrev pub may_send : (name value : List ℕ) → Bool
 may_send name value = is_token name && all_are is_value_byte value && not (is_reserved name)
-
-abbrev pub AreSendable : List Header → Type 0
-AreSendable [] = Unit
-AreSendable ((name, value) ∷ rest) = (may_send name value ≡ true) × AreSendable rest
 
 pub record Response : Type 0 where
   pub status : Status
@@ -59,6 +62,36 @@ digits_within (suc fuel) n = cond (ltb n 10) [] (digits_within fuel (n / 10)) ++
 abbrev pub decimal_text : ℕ → List ℕ
 decimal_text n = digits_within n n
 
+-- ---- What an application may send
+
+-- Scripts can't read it, and it is sent only over TLS, only to this host, and never with another site's forms.
+abbrev pub session_cookie : (id : List ℕ) → (seconds : ℕ) → List ℕ
+session_cookie id seconds =
+    bytes "__Host-session=" ++ id ++ bytes "; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=" ++ decimal_text seconds
+
+abbrev pub session_field : (id : List ℕ) → (seconds : ℕ) → Header
+session_field id seconds = (bytes "Set-Cookie", session_cookie id seconds)
+
+abbrev pub IsRedirect : (name value : List ℕ) → Type 0
+IsRedirect name value = (name ≡ bytes "Location") × (is_local value ≡ true)
+
+abbrev pub IsSession : (name value : List ℕ) → Type 0
+IsSession name value =
+    (name ≡ bytes "Set-Cookie")
+    × (id : List ℕ) × (seconds : ℕ) × (all_are is_token_byte id ≡ true) × (value ≡ session_cookie id seconds)
+
+-- A redirect leads to this site, and a cookie is a session's.
+abbrev pub IsSendable : (name value : List ℕ) → Type 0
+IsSendable name value = (may_send name value ≡ true) ⊎ IsRedirect name value ⊎ IsSession name value
+
+abbrev pub AreSendable : List Header → Type 0
+AreSendable [] = Unit
+AreSendable ((name, value) ∷ rest) = IsSendable name value × AreSendable rest
+
+abbrev pub redirect : (path : List ℕ) → Response
+redirect path =
+    record { status = SeeOther; kind = Text; headers = [ (bytes "Location", safe_path path) ]; body = [] }
+
 -- ---- Lines
 
 abbrev pub is_unbroken : List ℕ → Bool
@@ -72,12 +105,20 @@ abbrev pub field_lines : List Header → List (List ℕ)
 field_lines [] = []
 field_lines ((name, value) ∷ rest) = (name ++ bytes ": " ++ value) ∷ field_lines rest
 
+-- A browser may run no scripts, show the page in no frame, tell other sites nothing of it and keep no copy.
+abbrev pub browser_rules : List (List ℕ)
+browser_rules =
+    [ bytes "X-Content-Type-Options: nosniff",
+      bytes "Content-Security-Policy: default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+      bytes "Referrer-Policy: same-origin", bytes "Cache-Control: no-store" ]
+
 abbrev pub head_lines : Response → List (List ℕ)
 head_lines response =
     (bytes "HTTP/1.1 " ++ status_text response.status)
     ∷ field_lines response.headers
-    ++ [ bytes "Content-Type: " ++ kind_text response.kind, bytes "X-Content-Type-Options: nosniff",
-         bytes "Content-Length: " ++ decimal_text (length response.body), bytes "Connection: close" ]
+    ++ ((bytes "Content-Type: " ++ kind_text response.kind)
+      ∷ (browser_rules
+        ++ [ bytes "Content-Length: " ++ decimal_text (length response.body), bytes "Connection: close" ]))
 
 abbrev pub with_breaks : List (List ℕ) → List ℕ
 with_breaks [] = []

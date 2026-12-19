@@ -1,0 +1,88 @@
+-- A site behind the firewall, as an application of the kernel.
+from Prim.Native.Nat use ℕ, ◌-◌
+from Rattle.http.specs.Serialize use Response
+from Rattle.http.specs.Values use form
+from Rattle.http.types use request-Request as Request
+from Rattle.kernel.specs.Chain use goes_on
+from Rattle.kernel.specs.Handling use App, Promise, is_get
+from Rattle.router.specs.Table use Route
+from Rattle.router.types use Literal, Public, pattern-Segment as Segment
+from Rattle.security.specs.Login use asks, goes_home, missing, reply_to_login
+from Rattle.security.specs.Sessions use Firewall, accepts, begun, login, logout, who
+from native.Bool use eqb, ltb
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from std.Option use Option
+from std.Path use ◌≡◌
+from text.TextBytes use bytes
+
+-- What a site's handlers do, given the user that the firewall has found. Route numbers count the site's own routes.
+pub record Behaviour (S : Type 0) : Type 0 where
+  pub shows : S → (route : ℕ) → (user : Option ℕ) → Request → (values : List (List ℕ)) → Response
+  pub acts : S → (route : ℕ) → (user : Option ℕ) → Request → (values : List (List ℕ)) → Response × S
+
+pub record State (S : Type 0) : Type 0 where
+  pub routes : List Route
+  pub firewall : Firewall
+  pub site : S
+
+abbrev pub word : List ℕ → List Segment
+word text = [ Literal text ]
+
+-- The firewall's own routes come first.
+abbrev pub with_login : List Route → List Route
+with_login routes =
+    record { method = bytes "GET"; pattern = word (bytes "login"); access = Public }
+    ∷ record { method = bytes "POST"; pattern = word (bytes "login"); access = Public }
+    ∷ record { method = bytes "POST"; pattern = word (bytes "logout"); access = Public }
+    ∷ routes
+
+abbrev pub app : {S : Type 0} → State S → App
+app it = record {
+  routes = with_login it.routes; middleware_count = 0; middleware = λ _ request. goes_on request;
+  accepts = accepts it.firewall }
+
+abbrev pub begins : {S : Type 0} → State S → (now : ℕ) → (secret : List ℕ) → State S
+begins before now secret =
+    record { routes = before.routes; firewall = begun before.firewall now secret; site = before.site }
+
+abbrev pub with_firewall : {S : Type 0} → State S → Firewall → State S
+with_firewall before firewall = record { routes = before.routes; firewall = firewall; site = before.site }
+
+abbrev pub with_site : {S : Type 0} → State S → S → State S
+with_site before site = record { routes = before.routes; firewall = before.firewall; site = site }
+
+abbrev pub logs_in : {S : Type 0} → State S → Request → Response × State S
+logs_in before request =
+    let (id, firewall) = login before.firewall (form (bytes "name") request.body) (form (bytes "password") request.body) in
+    (reply_to_login id, with_firewall before firewall)
+
+abbrev pub logs_out : {S : Type 0} → State S → Request → Response × State S
+logs_out before request = (goes_home [] 0, with_firewall before (logout before.firewall request))
+
+abbrev pub shown : {S : Type 0} → Behaviour S → State S → (route : ℕ) → Request → (values : List (List ℕ)) → Response
+shown behaviour before route request values =
+    cond (eqb route 0) asks
+      (cond (ltb route 3) missing
+        (behaviour.shows before.site (route - 3) (who before.firewall request) request values))
+
+abbrev pub acted :
+    {S : Type 0} → Behaviour S → State S → (route : ℕ) → Request → (values : List (List ℕ)) → Response × State S
+acted behaviour before route request values =
+    cond (eqb route 1) (logs_in before request)
+      (cond (ltb route 3) (logs_out before request)
+        (let (response, site) =
+            behaviour.acts before.site (route - 3) (who before.firewall request) request values in
+          (response, with_site before site)))
+
+-- A GET changes nothing.
+abbrev pub answer :
+    {S : Type 0} → Behaviour S → State S → (route : ℕ) → Request → (values : List (List ℕ)) → Response × State S
+answer behaviour before route request values =
+    cond (is_get request) (shown behaviour before route request values, before)
+      (acted behaviour before route request values)
+
+abbrev pub Answers : {S : Type 0} → Behaviour S → (before : State S) → Promise (State S)
+Answers behaviour before route request values response after =
+    (response ≡ (answer behaviour before route request values).0)
+    × (after ≡ (answer behaviour before route request values).1)

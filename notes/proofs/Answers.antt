@@ -1,0 +1,15 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Answers {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.notes.crate.needs {𝓁} as goal
+from Rattle.notes.crate.proofs.Private use private, view
+from Rattle.notes.specs.Site use behaviour, names_of, routes
+from Rattle.security.specs.Lemmas.Apart use apart, needs-password
+from std.List use []
+
+pub site-open-returns-clause-apart : goal.site-open-returns-clause-apart-goal
+site-open-returns-clause-apart known =
+    apart behaviour view private routes known.args.users (record { names = names_of known.args.users; store = [] })
+
+pub site-open-returns-clause-password : goal.site-open-returns-clause-password-goal
+site-open-returns-clause-password known =
+    needs-password behaviour routes known.args.users (record { names = names_of known.args.users; store = [] })

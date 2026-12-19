@@ -1,0 +1,11 @@
+Refused at: handle-handle
+--- a/kernel/src/handle.rt
++++ b/kernel/src/handle.rt
+@@ -80,6 +80,7 @@
+             } else if !is_ours && !same(&request.method, b"GET") {
+                 plain(Status::Forbidden, b"Cross-site request\n")
+             } else {
++                app.answer(route, &request, &values);
+                 app.answer(route, &request, &values)
+             }
+         }

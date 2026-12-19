@@ -1,7 +1,7 @@
-Refused at: goal admin-requires, line 82
+Refused at: goal admin-requires, line 88
 --- a/demo/src/site.rt
 +++ b/demo/src/site.rt
-@@ -79,7 +79,7 @@
+@@ -85,7 +85,7 @@
          match route {
              0 => pages::home(),
              1 => pages::post(if values.is_empty() { b"" } else { &values[0] }),

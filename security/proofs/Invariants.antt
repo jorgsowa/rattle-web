@@ -1,0 +1,29 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌+◌, ◌≤◌
+use Rattle.security.crate.given {𝓁} as goal
+from Rattle.security.specs.Sessions use contains, find_name, is_open, without
+from native.List use length
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub firewall-contains : goal.firewall-contains-given {0}
+firewall-contains = record {
+  loop-one = λ now. contains now.role now.one-iterator ≡ contains now.role now.roles.now }
+
+abbrev pub firewall-find_name : goal.firewall-find_name-given {0}
+firewall-find_name = record {
+  loop-user = λ now.
+      (find_name now.number now.name.now now.user-iterator ≡ find_name 0 now.name.now now.users.now)
+      × (now.number + length now.user-iterator ≤ length now.users.now) }
+
+abbrev pub firewall-impl-Firewall-is_open : goal.firewall-impl-Firewall-is_open-given {0}
+firewall-impl-Firewall-is_open = record {
+  loop-session = λ now.
+      is_open now.self.now.now now.user now.secret.now now.session-iterator
+      ≡ is_open now.self.now.now now.user now.secret.now now.self.now.sessions }
+
+abbrev pub firewall-impl-Firewall-close : goal.firewall-impl-Firewall-close-given {0}
+firewall-impl-Firewall-close = record {
+  loop-session = λ now.
+      now.others ++ without now.user now.session-iterator ≡ without now.user now.args.self.old.sessions }

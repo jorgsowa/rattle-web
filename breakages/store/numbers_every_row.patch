@@ -1,0 +1,19 @@
+Refused at: table-impl-Store-get
+--- a/store/src/table.rt
++++ b/store/src/table.rt
+@@ -62,12 +62,10 @@
+     {
+         let mut left = number;
+         for row in &self.rows {
+-            if row.0 == owner {
+-                if left == 0 {
+-                    return Some(row.1.to_vec());
+-                }
+-                left -= 1;
++            if left == 0 {
++                return if row.0 == owner { Some(row.1.to_vec()) } else { None };
+             }
++            left -= 1;
+         }
+         None
+     }

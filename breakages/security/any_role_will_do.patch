@@ -1,0 +1,13 @@
+Refused at: firewall-impl-Firewall-accepts
+--- a/security/src/firewall.rt
++++ b/security/src/firewall.rt
+@@ -172,8 +172,7 @@
+     {
+         match self.who(request) {
+             None => false,
+-            Some(_) if guard == 0 => true,
+-            Some(user) => has_role(&self.users, user, guard),
++            Some(_) => true,
+         }
+     }
+ 

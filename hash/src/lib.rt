@@ -1,0 +1,14 @@
+//! SHA-256, and PBKDF2 for passwords.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod derived;
+mod pbkdf2;
+mod sha256;
+#[cfg(test)]
+mod tests;
+
+pub use derived::{Attempt, Derived, key_of};
+pub use pbkdf2::pbkdf2;
+pub use sha256::sha256;

@@ -1,0 +1,12 @@
+Refused at: handle-handle
+--- a/kernel/src/handle.rt
++++ b/kernel/src/handle.rt
+@@ -77,8 +77,6 @@
+         Outcome::Found(route, values) => {
+             if !allows(app, route, &request) {
+                 plain(Status::Forbidden, b"Forbidden\n")
+-            } else if !is_ours && !same(&request.method, b"GET") {
+-                plain(Status::Forbidden, b"Cross-site request\n")
+             } else {
+                 app.answer(route, &request, &values)
+             }

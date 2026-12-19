@@ -1,0 +1,44 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌-◌, ◌/◌, ◌≤◌
+use Rattle.hash.crate.given {𝓁} as goal
+from Rattle.hash.specs.Pbkdf2 use key_block, mixed, more_rounds, pbkdf2
+from Rattle.hash.specs.Sha256 use absorb, bytes_of, constants, rounds
+from native.List use length, replicate
+from std.List use [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub sha256-compress : goal.sha256-compress-given {0}
+sha256-compress = record {
+  loop-constant = λ now. rounds now.constant-iterator now.v now.w ≡ rounds constants now.args.state now.args.block }
+
+abbrev pub sha256-absorb : goal.sha256-absorb-given {0}
+sha256-absorb = record {
+  loop-rest = λ now.
+      absorb (length now.rest.now / 64) now.state now.rest.now
+      ≡ absorb (length now.bytes.now / 64) now.args.state now.bytes.now;
+  loop-rest-measure = λ now. length now.rest }
+
+abbrev pub sha256-padded : goal.sha256-padded-given {0}
+sha256-padded = record {
+  zeros = λ now.
+      now.out ++ replicate (now.zeros-end - now.zeros-counter) 0
+      ≡ (now.message.now ++ [ 128 ]) ++ replicate now.zeros-end 0 }
+
+abbrev pub sha256-bytes_of : goal.sha256-bytes_of-given {0}
+sha256-bytes_of = record { loop-word = λ now. now.out ++ bytes_of now.word-iterator ≡ bytes_of now.words }
+
+abbrev pub pbkdf2-key_block : goal.pbkdf2-key_block-given {0}
+pbkdf2-key_block = record {
+  loop-block = λ now.
+      (length now.block ≤ 64) × (now.block ++ replicate (64 - length now.block) 0 ≡ key_block now.key.now);
+  loop-block-measure = λ now. 64 - length now.block }
+
+abbrev pub pbkdf2-mixed : goal.pbkdf2-mixed-given {0}
+pbkdf2-mixed = record { loop-b = λ now. now.out ++ mixed now.mark now.b-iterator ≡ mixed now.mark now.block.now }
+
+abbrev pub pbkdf2-pbkdf2 : goal.pbkdf2-pbkdf2-given {0}
+pbkdf2-pbkdf2 = record {
+  rounds = λ now.
+      more_rounds (now.rounds-end - now.rounds-counter) now.password.now (bytes_of now.last) (bytes_of now.key)
+      ≡ pbkdf2 now.password.now now.salt.now now.rounds-end }

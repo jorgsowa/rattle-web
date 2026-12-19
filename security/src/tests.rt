@@ -1,0 +1,240 @@
+//! Ordinary tests of logging in and out, as a browser and as an attacker.
+
+use crate::{Password, Secured, Site, User};
+use http::{Kind, Limits, Request, Response, Status, decimal, same};
+use kernel::{App, attempt, respond};
+use router::{Access, Route, Segment};
+
+#[derive(Drop)]
+struct Trial {}
+
+fn found(user: Option<usize>) -> Response
+    ensures { result ≡ specs.found user }
+{
+    let body = match user {
+        None => b"nobody".to_vec(),
+        Some(user) => decimal(user),
+    };
+    Response::new(Status::Success, Kind::Text, body)
+}
+
+impl Site for Trial {
+    ghost behaviour = { specs.trial };
+
+    fn show(&self, _route: usize, user: Option<usize>, _request: &Request, _values: &[Vec<u8>]) -> Response {
+        found(user)
+    }
+
+    fn act(&mut self, _route: usize, user: Option<usize>, _request: &Request, _values: &[Vec<u8>]) -> Response {
+        found(user)
+    }
+}
+
+#[partial]
+fn site() -> Secured<Trial> {
+    let user = |name: &[u8], roles: Vec<usize>| User { name: name.to_vec(), password: Password::new(b"secret", name, 2), roles };
+    let route = |method: &[u8], path: &[u8], access: Access| {
+        Route::new(method, vec![Segment::Literal(path.to_vec())], access).unwrap()
+    };
+    let routes = vec![
+        route(b"GET", b"", Access::Public),
+        route(b"POST", b"", Access::Public),
+        route(b"GET", b"users", Access::Guarded(0)),
+        route(b"GET", b"admins", Access::Guarded(1)),
+    ];
+    Secured::new(vec![user(b"ann", vec![]), user(b"root", vec![2, 1])], routes, Trial {}).unwrap()
+}
+
+#[partial]
+fn send(site: &mut Secured<Trial>, now: u64, secret: u8, input: &[u8]) -> Vec<u8> {
+    site.begin(now, &[secret; 32]);
+    respond(site, &LIMITS, input).unwrap()
+}
+
+#[partial]
+fn get(site: &mut Secured<Trial>, now: u64, path: &[u8], id: &[u8]) -> Vec<u8> {
+    let mut input = b"GET ".to_vec();
+    input.extend_from_slice(path);
+    input.extend_from_slice(b" HTTP/1.1\r\nHost: x\r\nCookie: a=b; __Host-session=");
+    input.extend_from_slice(id);
+    input.extend_from_slice(b"\r\n\r\n");
+    send(site, now, 0, &input)
+}
+
+#[partial]
+fn post(site: &mut Secured<Trial>, now: u64, secret: u8, path: &[u8], id: &[u8], from: &[u8], body: &[u8]) -> Vec<u8> {
+    let mut input = b"POST ".to_vec();
+    input.extend_from_slice(path);
+    input.extend_from_slice(b" HTTP/1.1\r\nHost: x\r\nSec-Fetch-Site: ");
+    input.extend_from_slice(from);
+    input.extend_from_slice(b"\r\nCookie: __Host-session=");
+    input.extend_from_slice(id);
+    input.extend_from_slice(b"\r\nContent-Length: ");
+    input.extend_from_slice(&decimal(body.len()));
+    input.extend_from_slice(b"\r\n\r\n");
+    input.extend_from_slice(body);
+    send(site, now, secret, &input)
+}
+
+#[partial]
+fn login(site: &mut Secured<Trial>, now: u64, secret: u8, body: &[u8]) -> Vec<u8> {
+    post(site, now, secret, b"/login", b"", b"same-origin", body)
+}
+
+#[partial]
+fn ends_with(text: &[u8], end: &[u8]) -> bool {
+    text.len() >= end.len() && same(&text[text.len() - end.len()..], end)
+}
+
+#[partial]
+fn id_of(user: usize, secret: &[u8]) -> Vec<u8> {
+    let mut id = decimal(user);
+    id.push(b'-');
+    for _ in 0..32 {
+        id.extend_from_slice(secret);
+    }
+    id
+}
+
+const LIMITS: Limits = Limits { max_line: 200, max_headers: 8, max_body: 60 };
+const ANN: &[u8] = b"name=ann&password=secret";
+const FORBIDDEN: &[u8] = b"HTTP/1.1 403 ";
+
+#[test]
+#[partial]
+fn a_login_opens_a_session() {
+    let mut site = site();
+    let id = id_of(0, b"ab");
+    assert!(ends_with(&get(&mut site, 5, b"/", &id), b"nobody"));
+    let mut expected = b"HTTP/1.1 303 See Other\r\nLocation: /\r\nSet-Cookie: __Host-session=".to_vec();
+    expected.extend_from_slice(&id);
+    expected.extend_from_slice(b"; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=28800\r\n");
+    assert!(login(&mut site, 5, 0xab, ANN).starts_with(&expected));
+    assert!(ends_with(&get(&mut site, 5, b"/", &id), b"\r\n\r\n0"));
+    assert!(ends_with(&get(&mut site, 5, b"/users", &id), b"\r\n\r\n0"));
+}
+
+#[test]
+#[partial]
+fn a_session_needs_its_own_secret() {
+    let mut site = site();
+    login(&mut site, 5, 0xab, ANN);
+    for id in [id_of(0, b"ac"), id_of(1, b"ab"), b"0-".to_vec(), b"0".to_vec(), b"".to_vec()] {
+        assert!(ends_with(&get(&mut site, 5, b"/", &id), b"nobody"));
+        assert!(get(&mut site, 5, b"/users", &id).starts_with(FORBIDDEN));
+    }
+}
+
+#[test]
+#[partial]
+fn a_refusal_does_not_say_what_was_wrong() {
+    let mut site = site();
+    let wrong = login(&mut site, 5, 0xab, b"name=ann&password=Secret");
+    assert!(wrong.starts_with(FORBIDDEN));
+    for body in [&b"name=eve&password=secret"[..], b"name=ann", b"password=secret", b"", b"name=ann&password="] {
+        assert!(login(&mut site, 5, 0xab, body) == wrong);
+    }
+    assert!(ends_with(&get(&mut site, 5, b"/", &id_of(0, b"ab")), b"nobody"));
+}
+
+#[test]
+#[partial]
+fn a_session_ends() {
+    let mut site = site();
+    let (first, second) = (id_of(0, b"ab"), id_of(0, b"cd"));
+    login(&mut site, 100, 0xab, ANN);
+    assert!(ends_with(&get(&mut site, 28899, b"/", &first), b"\r\n\r\n0"));
+    assert!(ends_with(&get(&mut site, 28900, b"/", &first), b"nobody"));
+    login(&mut site, 100, 0xab, ANN);
+    login(&mut site, 101, 0xcd, ANN);
+    assert!(ends_with(&get(&mut site, 102, b"/", &first), b"nobody"));
+    assert!(ends_with(&get(&mut site, 102, b"/", &second), b"\r\n\r\n0"));
+    post(&mut site, 103, 0, b"/logout", &second, b"same-origin", b"");
+    assert!(ends_with(&get(&mut site, 104, b"/", &second), b"nobody"));
+}
+
+#[test]
+#[partial]
+fn a_role_is_needed() {
+    let mut site = site();
+    login(&mut site, 5, 0xab, ANN);
+    login(&mut site, 5, 0xcd, b"name=root&password=secret");
+    assert!(get(&mut site, 5, b"/admins", &id_of(0, b"ab")).starts_with(FORBIDDEN));
+    assert!(ends_with(&get(&mut site, 5, b"/admins", &id_of(1, b"cd")), b"\r\n\r\n1"));
+}
+
+#[test]
+#[partial]
+fn another_site_changes_nothing() {
+    let mut site = site();
+    let id = id_of(0, b"ab");
+    for from in [&b"cross-site"[..], b"same-site", b"none", b""] {
+        assert!(post(&mut site, 5, 0xab, b"/login", b"", from, ANN).starts_with(FORBIDDEN));
+    }
+    assert!(ends_with(&get(&mut site, 5, b"/", &id), b"nobody"));
+    login(&mut site, 5, 0xab, ANN);
+    assert!(post(&mut site, 5, 0, b"/logout", &id, b"cross-site", b"").starts_with(FORBIDDEN));
+    assert!(post(&mut site, 5, 0, b"/", &id, b"cross-site", b"").starts_with(FORBIDDEN));
+    assert!(ends_with(&get(&mut site, 5, b"/", &id), b"\r\n\r\n0"));
+}
+
+#[test]
+#[partial]
+fn a_login_needs_a_long_secret() {
+    let mut site = site();
+    site.begin(5, &[0xab; 31]);
+    let input = b"POST /login HTTP/1.1\r\nHost: x\r\nSec-Fetch-Site: same-origin\r\nContent-Length: 24\r\n\r\nname=ann&password=secret";
+    assert!(respond(&mut site, &LIMITS, input).unwrap().starts_with(FORBIDDEN));
+    site.begin(5, &[0xab; 32]);
+    assert!(respond(&mut site, &LIMITS, input).unwrap().starts_with(b"HTTP/1.1 303 "));
+    assert!(respond(&mut site, &LIMITS, input).unwrap().starts_with(FORBIDDEN));
+}
+
+#[partial]
+fn input_to(target: &str, from: &str, body: &str) -> Vec<u8> {
+    let head = format!("POST {target} HTTP/1.1\r\nHost: x\r\nSec-Fetch-Site: {from}\r\nContent-Length: {}\r\n\r\n", body.len());
+    (head + body).into_bytes()
+}
+
+#[test]
+#[partial]
+fn a_ready_key_changes_no_answer() {
+    let (right, wrong, nobody) = ("name=ann&password=secret", "name=ann&password=Secret", "name=eve&password=secret");
+    for sent in [right, wrong, nobody] {
+        for prepared in [right, wrong, nobody] {
+            let mut site = site();
+            let ready = attempt(&site, &LIMITS, &input_to("/login", "same-origin", prepared)).unwrap().derive();
+            site.begin(5, &[0xab; 32]);
+            site.take(ready);
+            let reply = respond(&mut site, &LIMITS, &input_to("/login", "same-origin", sent)).unwrap();
+            assert!(reply.starts_with(b"HTTP/1.1 303 ") == (sent == right));
+        }
+    }
+}
+
+#[test]
+#[partial]
+fn only_a_login_takes_long() {
+    let site = site();
+    assert!(attempt(&site, &LIMITS, &input_to("/login?x=1", "same-origin", "name=ann")).is_some());
+    for (target, from) in [("/login", "cross-site"), ("/logout", "same-origin"), ("/", "same-origin"), ("/else", "same-origin")] {
+        assert!(attempt(&site, &LIMITS, &input_to(target, from, "name=ann&password=secret")).is_none());
+    }
+}
+
+#[test]
+#[partial]
+fn reads_what_it_writes() {
+    let password = Password::new(b"secret", b"sixteen bytes it", 2);
+    let text = password.text();
+    assert!(text.starts_with(b"2.7369787465656e206279746573206974."));
+    let read = Password::read(&text).unwrap();
+    assert!(read.text() == text && read.is(b"secret", &None) && !read.is(b"Secret", &None));
+    for wrong in ["", "2", "2.", "2..", "x.73697874.00", "2.7369.00", "2.7369787465656e20627974657320697.00", "2.7369787465656e206279746573206974.00"] {
+        assert!(Password::read(wrong.as_bytes()).is_none());
+    }
+    assert!(Password::read(&text[..text.len() - 1]).is_none());
+    let mut slow = b"600000".to_vec();
+    slow.extend_from_slice(&text[1..]);
+    assert!(Password::read(&slow).unwrap().rounds() == 600000);
+}

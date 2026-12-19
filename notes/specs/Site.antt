@@ -1,0 +1,93 @@
+-- The routes, what each user gets, and what is promised to all of them.
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.http.specs.Serialize use Response, redirect
+from Rattle.http.specs.Values use form, number_from
+from Rattle.http.types use Forbidden, NotFound, request-Request as Request
+from Rattle.notes.specs.Pages use all, home, one, plain, users
+from Rattle.router.specs.Table use Route
+from Rattle.router.types use Guarded, Literal, Param, Public, pattern-Segment as Segment
+from Rattle.security.specs.Isolation use AreApart, NeedsPassword, started
+from Rattle.security.specs.Secured use Behaviour, State as Whole
+from Rattle.security.types use firewall-User as User
+from Rattle.store.specs.Table use Row, own
+from native.Bool use eqb, leb
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from text.TextBytes use bytes
+
+abbrev pub word : List ℕ → Segment
+word text = Literal text
+
+-- Guard 0 accepts every user, and guard 1 those with the role of an admin.
+abbrev pub routes : List Route
+routes =
+    [ record { method = bytes "GET"; pattern = [ Literal [] ]; access = Public },
+      record { method = bytes "GET"; pattern = [ Literal (bytes "notes") ]; access = Guarded 0 },
+      record { method = bytes "POST"; pattern = [ Literal (bytes "notes") ]; access = Guarded 0 },
+      record { method = bytes "GET"; pattern = [ Literal (bytes "notes"), Param (bytes "number") ]; access = Guarded 0 },
+      record { method = bytes "GET"; pattern = [ Literal (bytes "users") ]; access = Guarded 1 } ]
+
+pub record State : Type 0 where
+  pub names : List (List ℕ)
+  pub store : List Row
+
+abbrev pub is_some : Option ℕ → Bool
+is_some none = false
+is_some (some _) = true
+
+abbrev pub forbidden : Response
+forbidden = plain Forbidden (bytes "Forbidden\n")
+
+-- Counts from 1, as the list on the page does.
+abbrev pub numbered : Option ℕ → List (List ℕ) → Option (List ℕ)
+numbered none _ = none
+numbered (some zero) _ = none
+numbered (some (suc i)) notes = get_elem? notes i
+
+abbrev pub first_number : (values : List (List ℕ)) → Option ℕ
+first_number [] = none
+first_number (value ∷ _) = number_from 0 value
+
+abbrev pub one_or_missing : Option (List ℕ) → Response
+one_or_missing none = plain NotFound (bytes "Not found\n")
+one_or_missing (some note) = one note
+
+-- The page for a user who has these notes.
+abbrev pub shown_to : (route : ℕ) → (values names mine : List (List ℕ)) → Response
+shown_to route values names mine =
+    cond (eqb route 1) (all mine)
+      (cond (eqb route 4) (users names) (one_or_missing (numbered (first_number values) mine)))
+
+abbrev pub shows_for : Option ℕ → (route : ℕ) → (values : List (List ℕ)) → State → Response
+shows_for none _ _ _ = forbidden
+shows_for (some user) route values site = shown_to route values site.names (own user site.store)
+
+abbrev pub acts_for : Option ℕ → (text : List ℕ) → State → Response × State
+acts_for none _ site = (forbidden, site)
+acts_for (some user) text site =
+    cond (leb 100 (length (own user site.store)))
+      (plain Forbidden (bytes "You have no room for another note\n"), site)
+      (redirect (bytes "/notes"), record { names = site.names; store = site.store ++ [ (user, text) ] })
+
+abbrev pub behaviour : Behaviour State
+behaviour =
+    record {
+      shows = λ site route user _ values. cond (eqb route 0) (home (is_some user)) (shows_for user route values site);
+      acts = λ site _ user request _. acts_for user (form (bytes "text") request.body) site }
+
+abbrev pub names_of : List User → List (List ℕ)
+names_of [] = []
+names_of (user ∷ rest) = user.name ∷ names_of rest
+
+abbrev pub start : List User → Whole State
+start users = started routes users (record { names = names_of users; store = [] })
+
+-- Everyone gets the replies that they would get if nobody else had ever sent anything.
+abbrev pub AreNotesApart : List User → Type 0
+AreNotesApart users = AreApart behaviour (start users)
+
+-- Nobody is taken for a user as long as nobody has sent that user's name and password.
+abbrev pub NotesNeedPassword : List User → Type 0
+NotesNeedPassword users = NeedsPassword behaviour (start users)

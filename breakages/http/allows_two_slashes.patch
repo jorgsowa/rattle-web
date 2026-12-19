@@ -1,0 +1,12 @@
+Refused at: values-is_local
+--- a/http/src/values.rt
++++ b/http/src/values.rt
+@@ -13,7 +13,7 @@
+             return false;
+         }
+     }
+-    !path.is_empty() && path[0] == b'/' && (path.len() == 1 || path[1] != b'/')
++    !path.is_empty() && path[0] == b'/'
+ }
+ 
+ /// The path, or the home page's if it might lead to another site.

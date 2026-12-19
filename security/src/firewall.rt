@@ -1,0 +1,217 @@
+//! Which user a request comes from, and what they may do.
+
+use crate::password::Password;
+use hash::{Attempt, Derived};
+use http::{Request, cookie, decimal, find, hex_text, number, same, same_secret};
+use std::marker::Model;
+ghost { from native.List use get_elem? };
+
+/// A session ends this long after its login.
+pub const LIFETIME_SECONDS: usize = 28800;
+const MIN_SECRET: usize = 32;
+
+/// Roles go by numbers from 1 on. A user is called by their place in the list of users.
+#[derive(Drop)]
+pub struct User {
+    pub name: Vec<u8>,
+    pub password: Password,
+    pub roles: Vec<usize>,
+}
+
+#[derive(Drop)]
+pub struct Session {
+    pub user: usize,
+    pub secret: Vec<u8>,
+    pub since: u64,
+}
+
+#[derive(Drop)]
+pub struct Firewall {
+    users: Vec<User>,
+    sessions: Vec<Session>,
+    now: u64,
+    secret: Vec<u8>,
+    ready: Option<Derived>,
+}
+
+impl Model for Firewall {
+    ghost Value = { specs.Firewall };
+    ghost Firewall = {
+        λ users sessions now secret _. record { users = users; sessions = sessions; now = now; secret = secret }
+    };
+}
+
+fn contains(roles: &[usize], role: usize) -> bool
+    ensures { result ≡ specs.contains role roles.now }
+{
+    for &one in roles {
+        if one == role {
+            return true;
+        }
+    }
+    false
+}
+
+fn has_role(users: &[User], user: usize, role: usize) -> bool
+    ensures { result ≡ specs.has_role role (get_elem? users.now user) }
+{
+    match users.get(user) {
+        None => false,
+        Some(user) => contains(&user.roles, role),
+    }
+}
+
+/// The number of the first user with this name.
+fn find_name(users: &[User], name: &[u8]) -> Option<usize>
+    ensures { result ≡ specs.find_name 0 name.now users.now }
+{
+    let mut number = 0;
+    for user in users {
+        if same(&user.name, name) {
+            return Some(number);
+        }
+        number += 1;
+    }
+    None
+}
+
+fn has_password(users: &[User], user: usize, password: &[u8], ready: &Option<Derived>) -> bool
+    ensures { result ≡ specs.has_password password.now (get_elem? users.now user) }
+{
+    match users.get(user) {
+        None => false,
+        Some(user) => user.password.is(password, ready),
+    }
+}
+
+fn find_user(users: &[User], name: &[u8], password: &[u8], ready: &Option<Derived>) -> Option<usize>
+    ensures { result ≡ specs.find_user name.now password.now users.now }
+{
+    let user = find_name(users, name)?;
+    if has_password(users, user, password, ready) { Some(user) } else { None }
+}
+
+/// The user and the secret that a session's id names, like `3-5e1f`.
+fn claim(id: &[u8]) -> Option<(usize, Vec<u8>)>
+    ensures { result ≡ specs.claim id.now }
+{
+    let dash = find(id, b'-')?;
+    let user = number(&id[..dash])?;
+    Some((user, id[dash + 1..].to_vec()))
+}
+
+fn session_id(user: usize, secret: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.session_id user secret.now }
+{
+    let mut id = decimal(user);
+    id.push(b'-');
+    id.extend_from_slice(secret);
+    id
+}
+
+fn is_fresh(now: u64, since: u64) -> bool
+    ensures { result ≡ specs.is_fresh now since }
+{
+    since <= now && now - since < LIFETIME_SECONDS as u64
+}
+
+impl Firewall {
+    pub fn new(users: Vec<User>) -> Firewall
+        ensures { result ≡ specs.closed users }
+    {
+        Firewall { users, sessions: Vec::new(), now: 0, secret: Vec::new(), ready: None }
+    }
+
+    pub fn begin(&mut self, now: u64, secret: &[u8])
+        ensures { self.new ≡ specs.begun self.old now secret.now }
+    {
+        self.now = now;
+        self.secret = secret.to_vec();
+        self.ready = None;
+    }
+
+    /// The work that a login with this password takes. It is as much for a name that nobody has, so the time tells nothing.
+    pub fn attempt(&self, name: &[u8], password: &[u8]) -> Option<Attempt> {
+        let number = match find_name(&self.users, name) {
+            None => 0,
+            Some(number) => number,
+        };
+        let user = self.users.get(number)?;
+        Some(user.password.attempt(password))
+    }
+
+    pub fn take(&mut self, ready: Derived)
+        ensures { self.new ≡ self.old }
+    {
+        self.ready = Some(ready);
+    }
+
+    fn is_open(&self, user: usize, secret: &[u8]) -> bool
+        ensures { result ≡ specs.is_open self.now.now user secret.now self.now.sessions }
+    {
+        for session in &self.sessions {
+            if session.user == user && is_fresh(self.now, session.since) && same_secret(&session.secret, secret) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The user whose open session the request's cookie names.
+    pub fn who(&self, request: &Request) -> Option<usize>
+        ensures { result ≡ specs.who self.now request.now }
+    {
+        let id = cookie(request, b"__Host-session")?;
+        let (user, secret) = claim(&id)?;
+        if self.is_open(user, &secret) { Some(user) } else { None }
+    }
+
+    /// Guard 0 accepts every user, and any other guard accepts the users with the role of that number.
+    pub fn accepts(&self, guard: usize, request: &Request) -> bool
+        ensures { result ≡ specs.accepts self.now guard request.now }
+    {
+        match self.who(request) {
+            None => false,
+            Some(_) if guard == 0 => true,
+            Some(user) => has_role(&self.users, user, guard),
+        }
+    }
+
+    fn close(&mut self, user: usize)
+        ensures { self.new ≡ specs.close self.old user }
+    {
+        let mut others = Vec::new();
+        for session in &self.sessions {
+            if session.user != user {
+                others.push(Session { user: session.user, secret: session.secret.to_vec(), since: session.since });
+            }
+        }
+        self.sessions = others;
+    }
+
+    /// Ends the user's session before, opens another under a secret that nobody has seen, and returns its id.
+    pub fn login(&mut self, name: &[u8], password: &[u8]) -> Option<Vec<u8>>
+        ensures id { result ≡ (specs.login self.old name.now password.now).0 }
+        ensures after { self.new ≡ (specs.login self.old name.now password.now).1 }
+    {
+        if self.secret.len() < MIN_SECRET {
+            return None;
+        }
+        let user = find_user(&self.users, name, password, &self.ready)?;
+        let secret = hex_text(&self.secret);
+        let id = session_id(user, &secret);
+        self.close(user);
+        self.sessions.push(Session { user, secret, since: self.now });
+        self.secret = Vec::new();
+        Some(id)
+    }
+
+    /// Ends the session of whoever sent the request.
+    pub fn logout(&mut self, request: &Request)
+        ensures { self.new ≡ specs.logout self.old request.now }
+    {
+        if let Some(user) = self.who(request) {
+            self.close(user);
+        }
+    }
+}

@@ -1,0 +1,12 @@
+Refused at: derived-key_of
+--- a/hash/src/derived.rt
++++ b/hash/src/derived.rt
+@@ -30,7 +30,7 @@
+ {
+     if let Some(ready) = ready {
+         let attempt = &ready.attempt;
+-        if attempt.rounds == rounds && *attempt.password == *password && *attempt.salt == *salt {
++        if attempt.rounds == rounds && *attempt.salt == *salt {
+             return ready.key.to_vec();
+         }
+     }

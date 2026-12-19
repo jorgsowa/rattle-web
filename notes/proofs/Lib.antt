@@ -1,0 +1,6 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+pub mod Answers
+pub mod Private
+pub mod Rules
+pub from Rattle.notes.crate.proofs.Rules use default_tactic

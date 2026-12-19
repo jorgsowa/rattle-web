@@ -1,0 +1,12 @@
+Refused at: pbkdf2-key_block
+--- a/hash/src/pbkdf2.rt
++++ b/hash/src/pbkdf2.rt
+@@ -8,7 +8,7 @@
+     ensures value { result ≡ specs.key_block key.now }
+     ensures len { length result ≡ 64 }
+ {
+-    let mut block = if key.len() > BLOCK { sha256(key) } else { key.to_vec() };
++    let mut block = if key.len() > BLOCK { key[..BLOCK].to_vec() } else { key.to_vec() };
+     while block.len() < BLOCK {
+         block.push(0);
+     }

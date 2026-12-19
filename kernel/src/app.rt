@@ -1,5 +1,6 @@
 //! What an application declares.
 
+use hash::{Attempt, Derived};
 use http::{Request, Response};
 use router::Table;
 
@@ -12,7 +13,23 @@ pub enum Flow {
 /// The ghost members say what each method does, and `handle` is proved for any choice of them.
 pub trait App {
     ghost app: { Self → specs.App };
-    ghost Answers: { Self → specs.Promise };
+    ghost Answers: { Self → specs.Promise Self };
+    ghost begun: { Self → (now : ℕ) → (secret : List ℕ) → Self };
+
+    /// Takes the time in seconds and bytes that nobody can guess, before each request.
+    fn begin(&mut self, now: u64, secret: &[u8])
+        ensures { self.new ≡ begun self.old now secret.now };
+
+    /// The password whose key the route's handler will need, which the server then derives before it calls `take`.
+    fn attempt(&self, _route: usize, _request: &Request) -> Option<Attempt> {
+        None
+    }
+
+    /// Takes the key, which can save time but changes no answer.
+    fn take(&mut self, _ready: Derived)
+        ensures { self.new ≡ self.old }
+    {
+    }
 
     fn table(&self) -> &Table
         ensures { result.now ≡ (app self.now).routes };
@@ -29,8 +46,9 @@ pub trait App {
     fn accepts(&self, guard: usize, request: &Request) -> bool
         ensures { result ≡ (app self.now).accepts guard request.now };
 
-    /// The route's handler, which may be called only if the route is public or its guard has accepted the request.
-    fn answer(&self, route: usize, request: &Request, values: &[Vec<u8>]) -> Response
-        requires { specs.allows (app self.now) route request.now ≡ true }
-        ensures { Answers self.now route request.now values.now result };
+    /// The route's handler. Only it can change the application, and only if the request isn't a GET.
+    fn answer(&mut self, route: usize, request: &Request, values: &[Vec<u8>]) -> Response
+        requires { specs.allows (app self.old) route request.now ≡ true }
+        ensures answer { Answers self.old route request.now values.now result self.new }
+        ensures reads { specs.is_get request.now ≡ true → self.new ≡ self.old };
 }

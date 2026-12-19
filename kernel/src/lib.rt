@@ -11,4 +11,4 @@ mod tests;
 
 pub use app::{App, Flow};
 pub use handle::handle;
-pub use respond::respond;
+pub use respond::{attempt, respond};

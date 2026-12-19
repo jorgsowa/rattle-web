@@ -1,0 +1,55 @@
+-- The login page, and the replies to logging in and out.
+from Prim.Native.Nat use ℕ
+from Rattle.html.specs.Escape use escape
+from Rattle.html.specs.View use attribute_bytes, document_bytes, element_bytes, void_bytes
+from Rattle.html.types use
+    Action, Button, Form, H1, Input, InputType, Label, Method, Name, P, names-Tag as Tag
+from Rattle.http.specs.Parse use all_are, is_token_byte
+from Rattle.http.specs.Serialize use Response, redirect, session_field
+from Rattle.http.types use Forbidden, Html, NotFound, Success, Text, response-Status as Status
+from std.Bool use cond
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from text.TextBytes use bytes
+
+abbrev pub line : Tag → (text : List ℕ) → List ℕ
+line tag text = element_bytes tag [] (escape text)
+
+-- A label and its input.
+abbrev pub field : (label name kind : List ℕ) → List ℕ
+field label name kind =
+    element_bytes Label [] (escape label ++ void_bytes Input (attribute_bytes Name name ++ attribute_bytes InputType kind))
+
+abbrev pub login_form : List ℕ
+login_form =
+    element_bytes Form (attribute_bytes Method (bytes "post") ++ attribute_bytes Action (bytes "/login"))
+      (field (bytes "Name ") (bytes "name") (bytes "text") ++ field (bytes "Password ") (bytes "password") (bytes "password")
+        ++ line Button (bytes "Log in"))
+
+abbrev pub login_page : Status → (note : List ℕ) → Response
+login_page status note =
+    record {
+      status = status; kind = Html; headers = [];
+      body = document_bytes (bytes "Log in") (line H1 (bytes "Log in") ++ line P note ++ login_form) }
+
+abbrev pub asks : Response
+asks = login_page Success (bytes "Enter your name and password.")
+
+-- It doesn't say which of the two was wrong.
+abbrev pub refuses : Response
+refuses = login_page Forbidden (bytes "That name and password don't belong together.")
+
+abbrev pub missing : Response
+missing = record { status = NotFound; kind = Text; headers = []; body = bytes "Not found\n" }
+
+-- Goes to the home page, with this as the session's cookie.
+abbrev pub goes_home : (id : List ℕ) → (seconds : ℕ) → Response
+goes_home id seconds =
+    record {
+      status = (redirect (bytes "/")).status; kind = (redirect (bytes "/")).kind;
+      headers = (redirect (bytes "/")).headers ++ cond (all_are is_token_byte id) [ session_field id seconds ] [];
+      body = (redirect (bytes "/")).body }
+
+abbrev pub reply_to_login : Option (List ℕ) → Response
+reply_to_login none = refuses
+reply_to_login (some id) = goes_home id 28800

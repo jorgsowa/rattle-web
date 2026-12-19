@@ -1,0 +1,30 @@
+//! Ordinary tests with two owners.
+
+use crate::Store;
+
+fn two_owners() -> Store {
+    let mut store = Store::new();
+    store.add(1, b"a");
+    store.add(2, b"b");
+    store.add(1, b"c");
+    store
+}
+
+#[test]
+#[partial]
+fn keeps_owners_apart() {
+    let store = two_owners();
+    assert!(store.own(1) == vec![b"a".to_vec(), b"c".to_vec()]);
+    assert!(store.own(2) == vec![b"b".to_vec()]);
+    assert!(store.own(3).is_empty());
+    assert!(store.count(1) == 2 && store.count(2) == 1 && store.count(3) == 0);
+}
+
+#[test]
+#[partial]
+fn numbers_each_owners_rows() {
+    let store = two_owners();
+    assert!(store.get(1, 1) == Some(b"c".to_vec()));
+    assert!(store.get(2, 0) == Some(b"b".to_vec()));
+    assert!(store.get(2, 1).is_none() && store.get(3, 0).is_none());
+}

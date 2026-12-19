@@ -2,8 +2,9 @@
 -- text and attribute values appear only as `escape` of some bytes.
 from Prim.Native.Nat use ℕ
 from Rattle.html.specs.Escape use escape
+from Rattle.http.specs.Values use safe_path
 from Rattle.html.types use
-    Article, Br, Button, Class, Div, Em, Footer, For, Form, H1, H2, H3, Header, Hr, Id, Input,
+    A, Action, Article, Br, Button, Class, Div, Em, Footer, For, Form, H1, H2, H3, Header, Hr, Href, Id, Input,
     InputType, Label, Lang, Li, Main, Method, Name, Nav, Ol, P, Placeholder, Section, Span,
     Strong, Table, Td, Th, Tr, Ul, Value, names-AttributeName as AttributeName,
     names-Tag as Tag, names-VoidTag as VoidTag
@@ -36,6 +37,7 @@ tag_name Td = bytes "td"
 tag_name Form = bytes "form"
 tag_name Label = bytes "label"
 tag_name Button = bytes "button"
+tag_name A = bytes "a"
 
 abbrev pub void_name : VoidTag → List ℕ
 void_name Br = bytes "br"
@@ -52,10 +54,27 @@ attribute_name Name = bytes "name"
 attribute_name Placeholder = bytes "placeholder"
 attribute_name InputType = bytes "type"
 attribute_name Value = bytes "value"
+attribute_name Href = bytes "href"
+attribute_name Action = bytes "action"
+
+-- A link or a form leads only to this site.
+abbrev pub value_for : AttributeName → (value : List ℕ) → List ℕ
+value_for Href value = safe_path value
+value_for Action value = safe_path value
+value_for Class value = value
+value_for For value = value
+value_for Id value = value
+value_for Lang value = value
+value_for Method value = value
+value_for Name value = value
+value_for Placeholder value = value
+value_for InputType value = value
+value_for Value value = value
 
 -- One attribute is  name="escaped value"  after a space.
 abbrev pub attribute_bytes : AttributeName → (value : List ℕ) → List ℕ
-attribute_bytes name value = bytes " " ++ attribute_name name ++ bytes "=\"" ++ escape value ++ bytes "\""
+attribute_bytes name value =
+    bytes " " ++ attribute_name name ++ bytes "=\"" ++ escape (value_for name value) ++ bytes "\""
 
 abbrev pub void_bytes : VoidTag → (attributes : List ℕ) → List ℕ
 void_bytes tag attributes = bytes "<" ++ void_name tag ++ attributes ++ bytes ">"

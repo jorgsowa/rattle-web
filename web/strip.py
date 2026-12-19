@@ -4,7 +4,7 @@ import re
 import shutil
 from pathlib import Path
 
-CRATES = ("http", "router", "html", "kernel", "demo")
+CRATES = ("hash", "http", "router", "html", "kernel", "demo")
 PROJECT = Path(__file__).resolve().parent.parent
 OUT = PROJECT / "web" / "build" / "rust"
 

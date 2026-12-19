@@ -1,0 +1,12 @@
+Refused at: site-impl-Site-for-Notes-show
+--- a/notes/src/site.rt
++++ b/notes/src/site.rt
+@@ -70,7 +70,7 @@
+             return pages::plain(Status::Forbidden, b"Forbidden\n");
+         };
+         if route == 1 {
+-            return pages::all(&self.store.own(user));
++            return pages::all(&self.store.own(0));
+         }
+         if route == 4 {
+             return pages::users(&self.names);

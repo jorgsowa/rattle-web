@@ -2,11 +2,13 @@
 
 #![targets("x86_64-linux")]
 
+use hash::Attempt;
 use http::Limits;
-use kernel::{App, respond};
+use kernel::{App, attempt, respond};
+use std::fs::File;
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -15,6 +17,22 @@ const CHUNK: usize = 4096;
 const PATIENCE_SECONDS: u64 = 10;
 /// After a failed `accept`, which may go on failing while descriptors are short.
 const PAUSE_MILLISECONDS: u64 = 50;
+
+/// What the threads share. Seconds count from `start`, so a change of the clock can't prolong a session.
+#[derive(Drop)]
+struct Shared<A> {
+    app: Mutex<A>,
+    limits: Limits,
+    start: Instant,
+}
+
+/// Bytes that nobody can guess.
+#[unconfined]
+pub fn secret() -> io::Result<[u8; 32]> {
+    let mut bytes = [0; 32];
+    File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    Ok(bytes)
+}
 
 /// The time until a deadline, or an error if it has passed.
 #[unconfined]
@@ -41,10 +59,11 @@ fn send(stream: &mut TcpStream, reply: &[u8], deadline: Instant) -> io::Result<(
 
 /// Reads one request and replies. The caller closes the connection.
 #[unconfined]
-fn converse<A: App>(app: &A, limits: &Limits, stream: &mut TcpStream) -> io::Result<()> {
+fn converse<A: App>(shared: &Shared<A>, stream: &mut TcpStream) -> io::Result<()> {
     let Some(deadline) = Instant::try_now()?.checked_add(Duration::from_secs(PATIENCE_SECONDS)) else {
         return Err(io::Error::from(ErrorKind::TimedOut));
     };
+    let secret = secret()?;
     let mut input = Vec::new();
     let mut chunk = [0; CHUNK];
     loop {
@@ -54,19 +73,34 @@ fn converse<A: App>(app: &A, limits: &Limits, stream: &mut TcpStream) -> io::Res
             return Ok(());
         }
         input.extend_from_slice(&chunk[..count]);
-        if let Some(reply) = respond(app, limits, &input) {
+        let attempt = {
+            let app = shared.app.lock();
+            attempt(&*app, &shared.limits, &input)
+        };
+        // Takes long, so nobody else has to wait for it.
+        let ready = attempt.map(Attempt::derive);
+        // A block of its own, so the lock is free again before anything is sent.
+        let reply = {
+            let mut app = shared.app.lock();
+            app.begin(Instant::try_now()?.saturating_duration_since(shared.start).as_secs(), &secret);
+            if let Some(ready) = ready {
+                app.take(ready);
+            }
+            respond(&mut *app, &shared.limits, &input)
+        };
+        if let Some(reply) = reply {
             return send(stream, &reply, deadline);
         }
     }
 }
 
 #[unconfined]
-fn work<A: App>(app: &A, limits: &Limits, listener: &TcpListener) {
+fn work<A: App>(shared: &Shared<A>, listener: &TcpListener) {
     loop {
         match listener.accept() {
             // A failed connection concerns only its client.
             Ok((mut stream, _)) => {
-                let _ = converse(app, limits, &mut stream);
+                let _ = converse(shared, &mut stream);
             }
             Err(_) => {
                 let _ = thread::try_sleep(Duration::from_millis(PAUSE_MILLISECONDS));
@@ -75,20 +109,20 @@ fn work<A: App>(app: &A, limits: &Limits, listener: &TcpListener) {
     }
 }
 
-/// Serves forever, with a fixed number of threads that each take one connection at a time.
+/// Serves forever, with a fixed number of threads that take turns at the application.
 #[unconfined]
-pub fn serve<A: App + Send + Sync + Drop + 'static>(
+pub fn serve<A: App + Send + Drop + 'static>(
     app: A,
     limits: Limits,
     address: &str,
     workers: usize,
 ) -> io::Result<()> {
     let listener = Arc::new(TcpListener::bind(address)?);
-    let shared = Arc::new((app, limits));
+    let shared = Arc::new(Shared { app: Mutex::new(app), limits, start: Instant::try_now()? });
     let mut threads = Vec::new();
     for _ in 0..workers {
         let (listener, shared) = (listener.clone(), shared.clone());
-        threads.push(thread::spawn(move || work(&shared.0, &shared.1, &listener)));
+        threads.push(thread::spawn(move || work(&shared, &listener)));
     }
     for running in threads {
         let _ = running.join();

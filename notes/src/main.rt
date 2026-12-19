@@ -1,0 +1,89 @@
+//! Notes of several users, kept in memory. Each user sees only their own.
+
+#![targets("x86_64-linux")]
+
+mod pages;
+mod site;
+#[cfg(test)]
+mod tests;
+
+use http::Limits;
+use security::{Password, User};
+use std::{env, io, process};
+
+const WORKERS: usize = 4;
+const MIN_PASSWORD: usize = 12;
+/// OWASP's least for PBKDF2 with SHA-256.
+const ROUNDS: usize = 600000;
+
+/// The users in a list like `ann:HASH,root:HASH:admin`, or nothing if any entry is wrong.
+#[partial]
+fn read_users(list: &str) -> Option<Vec<User>> {
+    let mut users: Vec<User> = Vec::new();
+    for entry in list.split(',') {
+        let parts: Vec<&str> = entry.split(':').collect();
+        let roles = match parts.len() {
+            2 => vec![],
+            3 if parts[2] == "admin" => vec![site::ADMIN],
+            _ => return None,
+        };
+        let (name, password) = (parts[0].as_bytes(), Password::read(parts[1].as_bytes())?);
+        if name.is_empty() || password.rounds() < ROUNDS {
+            return None;
+        }
+        for other in &users {
+            if http::same(&other.name, name) {
+                return None;
+            }
+        }
+        users.push(User { name: name.to_vec(), password, roles });
+    }
+    Some(users)
+}
+
+/// Prints the hash of the password on the first line of the input.
+#[unconfined]
+fn print_hash() -> io::Result<()> {
+    let mut line = String::new();
+    io::stdin().read_line(&mut line)?;
+    let password = line.trim_end_matches(['\r', '\n']).as_bytes();
+    if password.len() < MIN_PASSWORD {
+        eprintln!("a password needs at least {MIN_PASSWORD} bytes");
+        process::exit(2);
+    }
+    let salt = server::secret()?;
+    println!("{}", String::from_utf8_lossy(&Password::new(password, &salt[..16], ROUNDS).text()));
+    Ok(())
+}
+
+#[unconfined]
+fn main() {
+    if let Some(command) = env::args().nth(1) {
+        if command != "hash" {
+            eprintln!("the only command is `hash`, which reads a password");
+            process::exit(2);
+        }
+        if let Err(error) = print_hash() {
+            eprintln!("{error}");
+            process::exit(1);
+        }
+        return;
+    }
+    let address = env::var("NOTES_ADDRESS").unwrap_or("127.0.0.1:8080".to_string());
+    let list = env::var("NOTES_USERS").unwrap_or(String::new());
+    let Some(users) = read_users(&list) else {
+        eprintln!("NOTES_USERS has to look like ann:HASH,root:HASH:admin, where `notes hash` makes each HASH");
+        process::exit(2);
+    };
+    let count = users.len();
+    let Some(site) = site::open(users) else {
+        eprintln!("two routes are ambiguous");
+        process::exit(2);
+    };
+    let limits = Limits { max_line: 4096, max_headers: 64, max_body: 4096 };
+    println!("listening on {address} for {count} users");
+    if let Err(error) = server::serve(site, limits, &address, WORKERS) {
+        eprintln!("{error}");
+        process::exit(1);
+    }
+}

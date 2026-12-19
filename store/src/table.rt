@@ -1,0 +1,74 @@
+//! The table. It is gone when the program ends.
+
+use std::marker::Model;
+ghost { from native.List use get_elem? };
+
+/// Rows in the order in which they were added, each with its owner's number.
+#[derive(Drop)]
+pub struct Store {
+    rows: Vec<(usize, Vec<u8>)>,
+}
+
+impl Model for Store {
+    ghost Value = { List specs.Row };
+    ghost Store = { λ rows. rows };
+}
+
+impl Store {
+    pub fn new() -> Store
+        ensures { result ≡ [] }
+    {
+        Store { rows: Vec::new() }
+    }
+
+    /// Adds a row after the owner's others. No other owner can tell.
+    pub fn add(&mut self, owner: usize, text: &[u8])
+        ensures value { self.new ≡ self.old ++ [ (owner, text.now) ] }
+        ensures mine { specs.own owner self.new ≡ specs.own owner self.old ++ [ text.now ] }
+        ensures others { (other : ℕ) → other ≢ owner → specs.own other self.new ≡ specs.own other self.old }
+    {
+        self.rows.push((owner, text.to_vec()));
+    }
+
+    /// How many rows an owner has.
+    pub fn count(&self, owner: usize) -> usize
+        ensures { result ≡ length (specs.own owner self.now) }
+    {
+        let mut count = 0;
+        for row in &self.rows {
+            if row.0 == owner {
+                count += 1;
+            }
+        }
+        count
+    }
+
+    /// An owner's rows.
+    pub fn own(&self, owner: usize) -> Vec<Vec<u8>>
+        ensures { result ≡ specs.own owner self.now }
+    {
+        let mut own = Vec::new();
+        for row in &self.rows {
+            if row.0 == owner {
+                own.push(row.1.to_vec());
+            }
+        }
+        own
+    }
+
+    /// One of an owner's rows. Numbers count only that owner's rows, so they say nothing of anyone else's.
+    pub fn get(&self, owner: usize, number: usize) -> Option<Vec<u8>>
+        ensures { result ≡ get_elem? (specs.own owner self.now) number }
+    {
+        let mut left = number;
+        for row in &self.rows {
+            if row.0 == owner {
+                if left == 0 {
+                    return Some(row.1.to_vec());
+                }
+                left -= 1;
+            }
+        }
+        None
+    }
+}

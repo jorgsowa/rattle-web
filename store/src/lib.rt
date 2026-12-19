@@ -1,0 +1,10 @@
+//! An in-memory database: one table, whose rows can be read only through their owner.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod table;
+#[cfg(test)]
+mod tests;
+
+pub use table::Store;

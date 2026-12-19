@@ -37,7 +37,7 @@ many_headers() {
 }
 
 get='GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n'
-post='POST /contact HTTP/1.1\r\nHost: x\r\nConnection: close\r\n'
+post='POST /contact HTTP/1.1\r\nHost: x\r\nSec-Fetch-Site: same-origin\r\nConnection: close\r\n'
 admin='GET /admin HTTP/1.1\r\nHost: x\r\nConnection: close\r\n'
 
 printf '%-34s %-12s %s\n' request demo 'through nginx'

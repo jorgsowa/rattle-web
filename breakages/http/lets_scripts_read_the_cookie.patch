@@ -1,0 +1,12 @@
+Refused at: response-session_cookie
+--- a/http/src/response.rt
++++ b/http/src/response.rt
+@@ -132,7 +132,7 @@
+     let mut out = Vec::new();
+     append(&mut out, b"__Host-session=");
+     append(&mut out, id);
+-    append(&mut out, b"; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=");
++    append(&mut out, b"; Path=/; Secure; SameSite=Lax; Max-Age=");
+     push_decimal(&mut out, seconds);
+     out
+ }

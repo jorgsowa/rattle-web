@@ -9,7 +9,10 @@ mod request;
 mod response;
 #[cfg(test)]
 mod tests;
+mod values;
 
 pub use bytes::{same, same_secret};
 pub use request::{Limits, Outcome, Reason, Request, look_up, parse};
-pub use response::{Kind, Response, Status};
+pub use line::find;
+pub use response::{Kind, Response, Status, decimal};
+pub use values::{cookie, find_value, form, hex_text, is_local, is_same_origin, number, safe_path};

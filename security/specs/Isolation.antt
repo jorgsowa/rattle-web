@@ -1,0 +1,149 @@
+-- Nobody learns anything of what others do, and nobody acts as a user without their password.
+from Prim.Native.Nat use ℕ
+from Rattle.http.specs.Parse use parse
+from Rattle.http.specs.Values use form
+from Rattle.http.types use
+    Complete, Incomplete, Rejected, request-Limits as Limits, request-Outcome as Outcome,
+    request-Request as Request
+from Rattle.kernel.specs.Handling use path_of
+from Rattle.kernel.specs.Serving use IsReply
+from Rattle.router.specs.Table use IsRight, Route
+from Rattle.router.types use Found, MethodNotAllowed, NotFound, table-Outcome as Routed
+from Rattle.security.specs.Secured use Answers, Behaviour, State, app, begins, with_login
+from Rattle.security.specs.Sessions use Firewall, closed, enters, is_password, who
+from Rattle.security.types use firewall-User as User
+from native.Bool use eqb
+from native.List use get_elem?
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+from text.TextBytes use bytes
+
+-- ---- Histories
+
+-- What a client sent, with the time and the secret that the server adds.
+pub record Event : Type 0 where
+  pub now : ℕ
+  pub secret : List ℕ
+  pub input : List ℕ
+
+-- Who acted, where `none` is a stranger, and what they got.
+abbrev pub Entry : Type 0
+Entry = Option ℕ × Option (List ℕ)
+
+abbrev pub first : (one other : Option ℕ) → Option ℕ
+first none other = other
+first (some user) _ = some user
+
+abbrev pub enters_by : Firewall → Request → Option ℕ
+enters_by firewall request = enters firewall (form (bytes "name") request.body) (form (bytes "password") request.body)
+
+-- Whoever logs in acts as that user, and anyone else as the user of their session.
+abbrev pub actor_at : Firewall → (is_login : Bool) → Request → Option ℕ
+actor_at firewall true request = first (enters_by firewall request) (who firewall request)
+actor_at firewall false request = who firewall request
+
+abbrev pub actor_for : Firewall → Routed → Request → Option ℕ
+actor_for firewall (Found route _) request = actor_at firewall (eqb route 1) request
+actor_for firewall MethodNotAllowed request = who firewall request
+actor_for firewall NotFound request = who firewall request
+
+abbrev pub IsActor : {S : Type 0} → State S → Outcome → (person : Option ℕ) → Type 0
+IsActor _ Incomplete person = person ≡ none
+IsActor _ (Rejected _) person = person ≡ none
+IsActor site (Complete request _) person =
+    (routed : Routed) × IsRight (with_login site.routes) request.method (path_of request.target) routed
+    × (person ≡ actor_for site.firewall routed request)
+
+-- What `kernel::respond` is proved to do with a site.
+abbrev pub Step : {S : Type 0} → Behaviour S → Limits → (input : List ℕ)
+    → (before : State S) → (reply : Option (List ℕ)) → (after : State S) → Type 0
+Step behaviour limits input before reply after =
+    IsReply (app before) (Answers behaviour before) limits input before reply after
+
+-- The site takes these inputs one after the other, and this is what happens.
+abbrev pub Runs : {S : Type 0} → Behaviour S → Limits → List Event → (before : State S) → (log : List Entry) → Type 0
+Runs _ _ [] _ [] = Unit
+Runs _ _ [] _ (_ ∷ _) = ⊥
+Runs _ _ (_ ∷ _) _ [] = ⊥
+Runs {S} behaviour limits (event ∷ events) before ((person, reply) ∷ log) =
+    (after : State S)
+    × IsActor (begins before event.now event.secret) (parse limits event.input) person
+    × Step behaviour limits event.input (begins before event.now event.secret) reply after
+    × Runs behaviour limits events after log
+
+-- ---- Isolation
+
+abbrev pub is_same : (one other : Option ℕ) → Bool
+is_same none none = true
+is_same none (some _) = false
+is_same (some _) none = false
+is_same (some one) (some other) = eqb one other
+
+abbrev pub sent_by : (person : Option ℕ) → List Event → (log : List Entry) → List Event
+sent_by _ [] _ = []
+sent_by _ (_ ∷ _) [] = []
+sent_by person (event ∷ events) ((actor, _) ∷ log) =
+    cond (is_same actor person) (event ∷ sent_by person events log) (sent_by person events log)
+
+abbrev pub replies_to : (person : Option ℕ) → (log : List Entry) → List (Option (List ℕ))
+replies_to _ [] = []
+replies_to person ((actor, reply) ∷ log) =
+    cond (is_same actor person) (reply ∷ replies_to person log) (replies_to person log)
+
+abbrev pub all_replies : (log : List Entry) → List (Option (List ℕ))
+all_replies [] = []
+all_replies ((_, reply) ∷ log) = reply ∷ all_replies log
+
+abbrev pub started : {S : Type 0} → List Route → List User → S → State S
+started routes users site = record { routes = routes; firewall = closed users; site = site }
+
+-- Everyone gets the replies that they would get if nobody else had ever sent anything.
+abbrev pub AreApart : {S : Type 0} → Behaviour S → (start : State S) → Type 0
+AreApart behaviour start =
+    (limits : Limits) (person : Option ℕ) (events : List Event) (log alone : List Entry)
+    → Runs behaviour limits events start log
+    → Runs behaviour limits (sent_by person events log) start alone
+    → replies_to person log ≡ all_replies alone
+
+-- What a site has to show for that: its handlers look at and change only what their user may see.
+pub record IsPrivate {S V : Type 0} (behaviour : Behaviour S) (view : (person : Option ℕ) → S → V) : Type 0 where
+  pub shows-alike : (one other : S) (route : ℕ) (user : Option ℕ) (request : Request) (values : List (List ℕ))
+      → view user one ≡ view user other
+      → behaviour.shows one route user request values ≡ behaviour.shows other route user request values
+  pub acts-alike : (one other : S) (route : ℕ) (user : Option ℕ) (request : Request) (values : List (List ℕ))
+      → view user one ≡ view user other
+      → ((behaviour.acts one route user request values).0 ≡ (behaviour.acts other route user request values).0)
+        × (view user (behaviour.acts one route user request values).1
+          ≡ view user (behaviour.acts other route user request values).1)
+  pub acts-apart : (site : S) (route : ℕ) (user : Option ℕ) (request : Request) (values : List (List ℕ))
+      (person : Option ℕ) → is_same user person ≡ false
+      → view person (behaviour.acts site route user request values).1 ≡ view person site
+
+-- ---- Passwords
+
+-- The input's form holds this user's name, and a password that leads to the key that is kept for this user.
+abbrev pub Sends : List User → (user : ℕ) → Outcome → Type 0
+Sends _ _ Incomplete = ⊥
+Sends _ _ (Rejected _) = ⊥
+Sends users user (Complete request _) =
+    (it : User) × (get_elem? users user ≡ some it)
+    × (form (bytes "name") request.body ≡ it.name) × (is_password it.password (form (bytes "password") request.body) ≡ true)
+
+abbrev pub NeverSent : List User → Limits → (user : ℕ) → List Event → Type 0
+NeverSent _ _ _ [] = Unit
+NeverSent users limits user (event ∷ events) =
+    (Sends users user (parse limits event.input) → ⊥) × NeverSent users limits user events
+
+abbrev pub NeverActs : (user : ℕ) → (log : List Entry) → Type 0
+NeverActs _ [] = Unit
+NeverActs user ((actor, _) ∷ log) = (is_same actor (some user) ≡ false) × NeverActs user log
+
+-- As long as nobody sends a user's name and password, nobody is taken for that user.
+abbrev pub NeedsPassword : {S : Type 0} → Behaviour S → (start : State S) → Type 0
+NeedsPassword behaviour start =
+    (limits : Limits) (user : ℕ) (events : List Event) (log : List Entry)
+    → Runs behaviour limits events start log
+    → NeverSent start.firewall.users limits user events
+    → NeverActs user log

@@ -1,0 +1,50 @@
+-- PBKDF2 (RFC 8018, section 5.2) with HMAC (RFC 2104) and SHA-256, for a key of 32 bytes.
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌-◌
+from Rattle.hash.specs.Sha256 use block_of, bytes_of, compress, sha256, start
+from native.Bool use ltb
+from native.List use length, replicate
+from std.Bool use cond
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- ---- HMAC
+
+abbrev pub short_key : (key : List ℕ) → List ℕ
+short_key key = cond (ltb 64 (length key)) (sha256 key) key
+
+-- The key as 64 bytes.
+abbrev pub key_block : (key : List ℕ) → List ℕ
+key_block key = short_key key ++ replicate (64 - length (short_key key)) 0
+
+abbrev pub mixed : (mark : ℕ) → List ℕ → List ℕ
+mixed _ [] = []
+mixed mark (b ∷ rest) = bit_xor b mark ∷ mixed mark rest
+
+unfoldable pub hmac : (key message : List ℕ) → List ℕ
+hmac key message = sha256 (mixed 0x5c (key_block key) ++ sha256 (mixed 0x36 (key_block key) ++ message))
+
+-- ---- PBKDF2
+
+abbrev pub xored : List ℕ → List ℕ → List ℕ
+xored (x ∷ one) (y ∷ other) = bit_xor x y ∷ xored one other
+xored _ _ = []
+
+-- Each round hashes the last one's result, and all results are added up without carries.
+unfoldable pub more_rounds : (count : ℕ) → (password last key : List ℕ) → List ℕ
+more_rounds zero _ _ key = key
+more_rounds (suc count) password last key =
+    more_rounds count password (hmac password last) (xored key (hmac password last))
+
+abbrev pub first_round : (password salt : List ℕ) → List ℕ
+first_round password salt = hmac password (salt ++ [ 0, 0, 0, 1 ])
+
+unfoldable pub pbkdf2 : (password salt : List ℕ) → (rounds : ℕ) → List ℕ
+pbkdf2 password salt rounds =
+    more_rounds (rounds - 1) password (first_round password salt) (first_round password salt)
+
+-- ---- The same on words, as the code computes it
+
+abbrev pub keyed : (mark : ℕ) → (block : List ℕ) → List ℕ
+keyed mark block = compress start (block_of (mixed mark block))
+
+abbrev pub digest_block : (words : List ℕ) → List ℕ
+digest_block words = words ++ [ 0x80000000, 0, 0, 0, 0, 0, 0, 768 ]

@@ -1,0 +1,12 @@
+Refused at: site-impl-Site-for-Notes-act
+--- a/notes/src/site.rt
++++ b/notes/src/site.rt
+@@ -90,7 +90,7 @@
+         let Some(user) = user else {
+             return pages::plain(Status::Forbidden, b"Forbidden\n");
+         };
+-        if self.store.count(user) >= MAX_NOTES {
++        if self.store.count(0) >= MAX_NOTES {
+             return pages::plain(Status::Forbidden, b"You have no room for another note\n");
+         }
+         self.store.add(user, &form(request, b"text"));

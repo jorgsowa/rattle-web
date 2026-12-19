@@ -1,0 +1,162 @@
+//! Cookies, forms, paths and numbers, out of a request's bytes.
+
+use crate::bytes::{same, trim};
+use crate::line::find;
+use crate::request::{Request, look_up};
+
+/// Whether a path leads to this site whatever the browser makes of it.
+pub fn is_local(path: &[u8]) -> bool
+    ensures { result ≡ specs.is_local path.now }
+{
+    for &b in path {
+        if b < 33 || b > 126 || b == b'\\' {
+            return false;
+        }
+    }
+    !path.is_empty() && path[0] == b'/' && (path.len() == 1 || path[1] != b'/')
+}
+
+/// The path, or the home page's if it might lead to another site.
+pub fn safe_path(path: &[u8]) -> &[u8]
+    ensures value { result.now ≡ specs.safe_path path.now }
+    ensures is_local { specs.is_local result.now ≡ true }
+{
+    if is_local(path) { path } else { b"/" }
+}
+
+fn value_in(part: &[u8], name: &[u8]) -> Option<Vec<u8>>
+    ensures { result ≡ specs.value_in name.now part.now }
+{
+    let part = trim(part);
+    let equals = find(part, b'=')?;
+    if same(&part[..equals], name) { Some(part[equals + 1..].to_vec()) } else { None }
+}
+
+/// The first value of a name in a list like `a=1;b=2`, whose mark is the semicolon.
+pub fn find_value(text: &[u8], mark: u8, name: &[u8]) -> Option<Vec<u8>>
+    ensures { result ≡ specs.find_value mark name.now [] text.now }
+{
+    let mut part: Vec<u8> = Vec::new();
+    for &b in text {
+        if b == mark {
+            if let Some(value) = value_in(&part, name) {
+                return Some(value);
+            }
+            part = Vec::new();
+        } else {
+            part.push(b);
+        }
+    }
+    value_in(&part, name)
+}
+
+/// A cookie's value, if there is one Cookie header.
+pub fn cookie(request: &Request, name: &[u8]) -> Option<Vec<u8>>
+    ensures { result ≡ specs.cookie name.now request.now.headers }
+{
+    let (count, text) = look_up(&request.headers, b"cookie");
+    if count == 1 { find_value(text, b';', name) } else { None }
+}
+
+fn hex_value(b: u8) -> Option<u8>
+    ensures value { result ≡ specs.hex_value b }
+    ensures small { elim result [ None ↦ Unit | Some it ↦ it < 16 ] }
+{
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// The byte that two hexadecimal digits stand for, if the text starts with two.
+fn hex_pair(text: &[u8]) -> Option<u8>
+    ensures { result ≡ specs.hex_pair text.now }
+{
+    if text.len() < 2 {
+        return None;
+    }
+    let high = hex_value(text[0])?;
+    let low = hex_value(text[1])?;
+    Some(high * 16 + low)
+}
+
+/// What a byte stands for, given the two digits after it, and how many bytes after it belong to it.
+fn decoded(b: u8, pair: Option<u8>) -> (u8, usize)
+    ensures { result ≡ specs.decoded b pair }
+{
+    match pair {
+        Some(value) if b == b'%' => (value, 2),
+        _ => (if b == b'+' { b' ' } else { b }, 0),
+    }
+}
+
+/// Decodes `+` and `%XX`.
+fn decode(text: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.decode_from 0 text.now }
+{
+    let mut out = Vec::new();
+    let mut skip: usize = 0;
+    for i in 0..text.len() {
+        let b = text[i];
+        if skip > 0 {
+            skip -= 1;
+            continue;
+        }
+        let (value, more) = decoded(b, hex_pair(&text[i + 1..]));
+        out.push(value);
+        skip = more;
+    }
+    out
+}
+
+/// A field of a form that a browser sent, or nothing if it is missing.
+pub fn form(request: &Request, name: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.form name.now request.now.body }
+{
+    match find_value(&request.body, b'&', name) {
+        Some(text) => decode(&text),
+        None => Vec::new(),
+    }
+}
+
+/// The number that some digits stand for, if it has at most eight without zeros in front.
+pub fn number(digits: &[u8]) -> Option<usize>
+    ensures { result ≡ specs.number_from 0 digits.now }
+{
+    let mut total = 0;
+    for &b in digits {
+        if b < b'0' || b > b'9' || total > 9999999 {
+            return None;
+        }
+        total = total * 10 + (b - b'0') as usize;
+    }
+    Some(total)
+}
+
+fn hex_digit(n: u8) -> u8
+    requires { n < 16 }
+    ensures { result ≡ specs.hex_digit n }
+{
+    if n < 10 { b'0' + n } else { b'a' + (n - 10) }
+}
+
+pub fn hex_text(bytes: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.hex_text bytes.now }
+{
+    let mut out = Vec::new();
+    for &b in bytes {
+        out.push(hex_digit(b / 16));
+        out.push(hex_digit(b % 16));
+    }
+    out
+}
+
+/// Whether a request comes from one of this site's own pages.
+pub fn is_same_origin(request: &Request) -> bool
+    ensures { result ≡ specs.is_same_origin request.now.headers }
+{
+    let (count, value) = look_up(&request.headers, b"sec-fetch-site");
+    count == 1 && same(value, b"same-origin")
+}

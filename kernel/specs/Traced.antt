@@ -31,6 +31,6 @@ traced routes = record {
   routes = routes; middleware_count = 3; middleware = traced_step;
   accepts = λ _ request. not (is_empty request.body) }
 
--- Every handler sends back the target that reaches it.
-abbrev pub traced_answers : Promise
-traced_answers _ request _ response = response ≡ plain Success request.target
+-- Every handler sends back the target that reaches it, and changes nothing.
+abbrev pub traced_answers : {State : Type 0} → (before : State) → Promise State
+traced_answers before _ request _ response after = (response ≡ plain Success request.target) × (after ≡ before)

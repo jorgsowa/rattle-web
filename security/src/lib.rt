@@ -1,0 +1,15 @@
+//! Login, sessions and roles, around any application.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod firewall;
+mod pages;
+mod password;
+mod secured;
+#[cfg(test)]
+mod tests;
+
+pub use firewall::{Firewall, User};
+pub use password::Password;
+pub use secured::{Secured, Site};

@@ -7,7 +7,7 @@ use kernel::respond;
 #[partial]
 fn reply(input: &[u8]) -> Vec<u8> {
     let limits = Limits { max_line: 4096, max_headers: 64, max_body: 65536 };
-    respond(&Site::new(b"a-long-demo-token").unwrap(), &limits, input).unwrap()
+    respond(&mut Site::new(b"a-long-demo-token").unwrap(), &limits, input).unwrap()
 }
 
 #[partial]
@@ -31,7 +31,7 @@ fn serves_the_pages() {
 #[test]
 #[partial]
 fn escapes_what_the_client_sent() {
-    let posted = reply(b"POST /contact HTTP/1.1\r\nHost: x\r\nContent-Length: 27\r\n\r\nmessage=%3Cscript%3E+%26%zz");
+    let posted = reply(b"POST /contact HTTP/1.1\r\nHost: x\r\nSec-Fetch-Site: same-origin\r\nContent-Length: 27\r\n\r\nmessage=%3Cscript%3E+%26%zz");
     assert!(contains(&posted, b"<p>&lt;script&gt; &amp;%zz</p>"));
     assert!(contains(&reply(b"GET /posts/<b>'\"& HTTP/1.1\r\nHost: x\r\n\r\n"), b"<p>&lt;b&gt;&#39;&quot;&amp;</p>"));
 }

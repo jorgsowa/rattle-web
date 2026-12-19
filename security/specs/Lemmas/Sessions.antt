@@ -1,0 +1,136 @@
+-- A user's own sessions are all that matters to them, and nobody else's logins or logouts change those.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.http.specs.Parse use same
+from Rattle.security.specs.Sessions use
+    find_name, find_user, has_password, if_right, is_open, is_password, who_claims, without
+from Rattle.security.types use firewall-Session as Session, firewall-User as User
+from native.Bool use eqb, eqb-eq-true_iff
+from native.List use get_elem?
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub sessions_of : (user : ℕ) → List Session → List Session
+sessions_of _ [] = []
+sessions_of user (session ∷ rest) =
+    cond (eqb session.user user) (session ∷ sessions_of user rest) (sessions_of user rest)
+
+pub open-own : (now user : ℕ) (secret : List ℕ) (sessions : List Session)
+    → is_open now user secret sessions ≡ is_open now user secret (sessions_of user sessions)
+open-own now user secret [] = refl
+open-own now user secret (session ∷ rest) =
+    let later = open-own now user secret rest in
+    grind_qf only later
+
+pub own-without : (user : ℕ) (sessions : List Session) → sessions_of user (without user sessions) ≡ []
+own-without user [] = refl
+own-without user (session ∷ rest) =
+    let later = own-without user rest in
+    grind_qf only later
+
+pub own-kept : (user other : ℕ) (sessions : List Session) → eqb user other ≡ false
+    → sessions_of other (without user sessions) ≡ sessions_of other sessions
+own-kept user other [] apart = refl
+own-kept user other (session ∷ rest) apart =
+    let later = own-kept user other rest apart in
+    grind_qf only (later, apart)
+
+pub own-append : (user : ℕ) (one more : List Session)
+    → sessions_of user (one ++ more) ≡ sessions_of user one ++ sessions_of user more
+own-append user [] more = refl
+own-append user (session ∷ one) more =
+    let later = own-append user one more in
+    grind_qf only later
+
+-- Logging in leaves the user only the new session.
+pub own-renewed : (user : ℕ) (sessions more : List Session)
+    → sessions_of user (without user sessions ++ more) ≡ sessions_of user more
+own-renewed user sessions more =
+    own-append user (without user sessions) more ∙ ap (λ it. it ++ sessions_of user more) (own-without user sessions)
+
+-- All of the sessions that can matter to this person. A stranger's are none at all.
+abbrev pub Theirs : (person : Option ℕ) → (full alone : List Session) → Type 0
+Theirs none _ alone = alone ≡ []
+Theirs (some user) full alone = sessions_of user full ≡ sessions_of user alone
+
+pub who-alike : (now : ℕ) (claimed : Option (ℕ × List ℕ)) (person : Option ℕ) (full alone : List Session)
+    → Theirs person full alone → who_claims now full claimed ≡ person → who_claims now alone claimed ≡ person
+who-alike now none person full alone theirs is = is
+who-alike now (some (user, secret)) none full alone theirs is = rw theirs refl
+who-alike now (some (user, secret)) (some other) full alone theirs is =
+    go (is_open now user secret full) refl is
+  where
+    go : (opens : Bool) → is_open now user secret full ≡ opens → cond opens (some user) none ≡ some other
+        → who_claims now alone (some (user, secret)) ≡ some other
+    go false _ bad = absurd cc
+    go true opens same =
+        let users : user ≡ other = cc in
+        let moved : is_open now user secret alone ≡ true =
+          open-own now user secret alone
+          ∙ ap (is_open now user secret)
+            (ap (λ it. sessions_of it alone) users ∙ sym theirs ∙ ap (λ it. sessions_of it full) (sym users))
+          ∙ sym (open-own now user secret full) ∙ opens in
+        rw moved same
+
+-- Without a session, nobody is that user.
+pub who-without : (now : ℕ) (claimed : Option (ℕ × List ℕ)) (user : ℕ) (sessions : List Session)
+    → sessions_of user sessions ≡ [] → who_claims now sessions claimed ≡ some user → ⊥
+who-without now claimed user sessions nothing is =
+    let elsewhere : who_claims now [] claimed ≡ some user = who-alike now claimed (some user) sessions [] nothing is in
+    nobody claimed elsewhere
+  where
+    nobody : (claimed : Option (ℕ × List ℕ)) → who_claims now [] claimed ≡ some user → ⊥
+    nobody none bad = cc
+    nobody (some _) bad = cc
+
+-- ---- Passwords
+
+same-means : (one other : List ℕ) → same one other ≡ true → one ≡ other
+same-means [] [] _ = refl
+same-means [] (_ ∷ _) bad = absurd cc
+same-means (_ ∷ _) [] bad = absurd cc
+same-means (a ∷ one) (b ∷ other) is =
+    let heads : eqb a b ≡ true = grind_qf only is in
+    let tails : same one other ≡ true = grind_qf only is in
+    ap (λ it. it ∷ one) ((eqb-eq-true_iff a b).0 heads) ∙ ap (λ it. b ∷ it) (same-means one other tails)
+
+-- Whoever is found by name has this name.
+named : (number : ℕ) (name : List ℕ) (users : List User) (user : ℕ) → find_name number name users ≡ some user
+    → (i : ℕ) × (it : User) × (user ≡ number + i) × (get_elem? users i ≡ some it) × (name ≡ it.name)
+named number name [] user bad = absurd cc
+named number name (first ∷ rest) user is = go (named (suc number) name rest user) (same first.name name) refl
+  where
+    go : (find_name (suc number) name rest ≡ some user
+          → (i : ℕ) × (it : User) × (user ≡ suc number + i) × (get_elem? rest i ≡ some it) × (name ≡ it.name))
+        → (names : Bool) → same first.name name ≡ names
+        → (i : ℕ) × (it : User) × (user ≡ number + i) × (get_elem? (first ∷ rest) i ≡ some it) × (name ≡ it.name)
+    go _ true names =
+        let here : some number ≡ some user = grind_qf only (names, is) in
+        let place : user ≡ number + 0 = grind_qf only here in
+        (0, first, place, refl, sym (same-means first.name name names))
+    go next false names =
+        let (i, it, place, there, name_is) = next (grind_qf only (names, is)) in
+        (suc i, it, omega only place, there, name_is)
+
+-- Whoever is found by name and password has this name, and the password leads to their key.
+pub found-has : (name password : List ℕ) (users : List User) (user : ℕ) → find_user name password users ≡ some user
+    → (it : User) × (get_elem? users user ≡ some it) × (name ≡ it.name) × (is_password it.password password ≡ true)
+found-has name password users user is = go (find_name 0 name users) refl is
+  where
+    with_it : (number : ℕ) (it : User) → get_elem? users number ≡ some it → name ≡ it.name
+        → (right : Bool) → is_password it.password password ≡ right → cond right (some number) none ≡ some user
+        → (it : User) × (get_elem? users user ≡ some it) × (name ≡ it.name) × (is_password it.password password ≡ true)
+    with_it number it there name_is false _ bad = absurd cc
+    with_it number it there name_is true right same =
+        let place : number ≡ user = grind_qf only same in
+        (it, ap (get_elem? users) (sym place) ∙ there, name_is, right)
+    go : (found : Option ℕ) → find_name 0 name users ≡ found → if_right users password found ≡ some user
+        → (it : User) × (get_elem? users user ≡ some it) × (name ≡ it.name) × (is_password it.password password ≡ true)
+    go none _ bad = absurd cc
+    go (some number) found right =
+        let (i, it, place, there, name_is) = named 0 name users number found in
+        let same : number ≡ i = omega only place in
+        let at : get_elem? users number ≡ some it = ap (get_elem? users) same ∙ there in
+        with_it number it at name_is (is_password it.password password) refl
+          (ap (λ found. cond (has_password password found) (some number) none) (sym at) ∙ right)

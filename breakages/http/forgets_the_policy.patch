@@ -1,0 +1,12 @@
+Refused at: response-browser_rules
+--- a/http/src/response.rt
++++ b/http/src/response.rt
+@@ -123,7 +123,7 @@
+ fn browser_rules() -> &'static [u8]
+     ensures { result.now ≡ specs.with_breaks specs.browser_rules }
+ {
+-    b"X-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'\r\nReferrer-Policy: same-origin\r\nCache-Control: no-store\r\n"
++    b"X-Content-Type-Options: nosniff\r\nReferrer-Policy: same-origin\r\nCache-Control: no-store\r\n"
+ }
+ 
+ fn session_cookie(id: &[u8], seconds: usize) -> Vec<u8>

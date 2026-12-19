@@ -40,6 +40,10 @@ struct Watched {
 }
 
 impl App for Watched {
+    fn begin(&mut self, now: u64, secret: &[u8]) {
+        self.site.begin(now, secret);
+    }
+
     fn table(&self) -> &Table {
         self.site.table()
     }
@@ -63,7 +67,7 @@ impl App for Watched {
         self.site.accepts(guard, request)
     }
 
-    fn answer(&self, route: usize, request: &Request, values: &[Vec<u8>]) -> Response {
+    fn answer(&mut self, route: usize, request: &Request, values: &[Vec<u8>]) -> Response {
         self.reached.set(Stage::Handler);
         self.site.answer(route, request, values)
     }
@@ -87,8 +91,8 @@ fn refusal(reason: Reason) -> &'static str {
 
 fn answer_to(input: &[u8]) -> Answer {
     let site = Site::new(TOKEN).expect("the demo's routes are unambiguous");
-    let app = Watched { site, reached: Cell::new(Stage::Parser), was_guarded: Cell::new(false) };
-    let reply = respond(&app, &LIMITS, input).unwrap_or_default();
+    let mut app = Watched { site, reached: Cell::new(Stage::Parser), was_guarded: Cell::new(false) };
+    let reply = respond(&mut app, &LIMITS, input).unwrap_or_default();
     let stage = app.reached.get();
     let why = match (stage, parse(input, &LIMITS)) {
         (_, Outcome::Incomplete) => "The parser is waiting for the rest of the request.",

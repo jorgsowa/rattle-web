@@ -1,0 +1,12 @@
+Refused at: view-value_for
+--- a/html/src/view.rt
++++ b/html/src/view.rt
+@@ -22,7 +22,7 @@
+     ensures { result.now ≡ specs.value_for name value.now }
+ {
+     match name {
+-        AttributeName::Href | AttributeName::Action => safe_path(value),
++        AttributeName::Action => safe_path(value),
+         _ => value,
+     }
+ }

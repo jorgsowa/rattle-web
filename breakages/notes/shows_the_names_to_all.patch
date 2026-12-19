@@ -1,0 +1,12 @@
+Refused at: site-open
+--- a/notes/src/site.rt
++++ b/notes/src/site.rt
+@@ -53,7 +53,7 @@
+     routes.push(Route::new(b"GET", vec![word(b"notes")], Access::Guarded(0))?);
+     routes.push(Route::new(b"POST", vec![word(b"notes")], Access::Guarded(0))?);
+     routes.push(Route::new(b"GET", vec![word(b"notes"), Segment::Param(b"number".to_vec())], Access::Guarded(0))?);
+-    routes.push(Route::new(b"GET", vec![word(b"users")], Access::Guarded(ADMIN))?);
++    routes.push(Route::new(b"GET", vec![word(b"users")], Access::Guarded(0))?);
+     let names = names_of(&users);
+     Secured::new(users, routes, Notes { names, store: Store::new() })
+ }

@@ -1,0 +1,66 @@
+-- Hashing block by block: what a first block leads to, and a digest as the last block.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.hash.crate.proofs.Words use block_of-append, bytes_of-length, items, listed, mixed-length, word-back
+from Rattle.hash.specs.Pbkdf2 use digest_block, hmac, key_block, keyed, mixed
+from Rattle.hash.specs.Sha256 use absorb, block_of, bytes_of, compress, finish, padding, sha256, start, word
+from native.List use drop, drop_left, length, length-append, length-drop, replicate
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub absorb-step : (state bytes : List ℕ) → 64 ≤ length bytes
+    → absorb (length bytes / 64) state bytes
+      ≡ absorb (length (drop 64 bytes) / 64) (compress state (block_of bytes)) (drop 64 bytes)
+unfolding absorb
+absorb-step state bytes fits =
+    let left = length-drop 64 bytes in
+    let count : length bytes / 64 ≡ suc (length (drop 64 bytes) / 64) = omega (left, fits) in
+    ap (λ it. absorb it state bytes) count
+
+pub absorb-none : (state bytes : List ℕ) → length bytes < 64 → absorb (length bytes / 64) state bytes ≡ state
+unfolding absorb
+absorb-none state bytes short =
+    let count : length bytes / 64 ≡ 0 = omega short in
+    ap (λ it. absorb it state bytes) count
+
+pub after-block : (block message : List ℕ) → length block ≡ 64
+    → sha256 (block ++ message) ≡ bytes_of (finish (compress start (block_of block)) 64 message)
+unfolding sha256 finish
+after-block block message is =
+    let rest : List ℕ = message ++ padding (64 + length message) in
+    let count : 0 + length (block ++ message) ≡ 64 + length message = omega (length-append block message, is) in
+    let same : (block ++ message) ++ padding (0 + length (block ++ message)) ≡ block ++ rest =
+      ap (λ it. (block ++ message) ++ padding it) count ∙ append_assoc block message (padding (64 + length message)) in
+    let fits : 64 ≤ length (block ++ rest) = omega (length-append block rest, is) in
+    let after : drop 64 (block ++ rest) ≡ rest = ap (λ it. drop it (block ++ rest)) (sym is) ∙ drop_left block rest in
+    ap bytes_of
+      (ap (λ it. absorb (length it / 64) start it) same ∙ absorb-step start (block ++ rest) fits
+        ∙ ap (λ it. absorb (length it / 64) (compress start (block_of (block ++ rest))) it) after
+        ∙ ap (λ it. absorb (length rest / 64) (compress start it) rest) (block_of-append block rest is))
+
+digest-of : (state : List ℕ) (a b c d e f g h : ℕ)
+    → a < 2 ^ 32 → b < 2 ^ 32 → c < 2 ^ 32 → d < 2 ^ 32 → e < 2 ^ 32 → f < 2 ^ 32 → g < 2 ^ 32 → h < 2 ^ 32
+    → finish state 64 (bytes_of [ a, b, c, d, e, f, g, h ]) ≡ compress state (digest_block [ a, b, c, d, e, f, g, h ])
+unfolding absorb finish padding replicate
+digest-of state a b c d e f g h a_is b_is c_is d_is e_is f_is g_is h_is =
+    rw (word-back a a_is, word-back b b_is, word-back c c_is, word-back d d_is, word-back e e_is, word-back f f_is,
+        word-back g g_is, word-back h h_is) refl
+
+pub digest-finish : (state words : List ℕ) → length words ≡ 8 → ((i : ℕ) → i < 8 → word words i < 2 ^ 32)
+    → finish state 64 (bytes_of words) ≡ compress state (digest_block words)
+digest-finish state words is below =
+    let all = listed 8 words is in
+    ap (λ it. finish state 64 (bytes_of it)) all
+    ∙ digest-of state (word words 0) (word words 1) (word words 2) (word words 3) (word words 4) (word words 5)
+        (word words 6) (word words 7) (below 0 omega) (below 1 omega) (below 2 omega) (below 3 omega) (below 4 omega)
+        (below 5 omega) (below 6 omega) (below 7 omega)
+    ∙ ap (λ it. compress state (digest_block it)) (sym all)
+
+-- HMAC from the two states that the key alone leads to.
+pub hmac-is : (key message block : List ℕ) → block ≡ key_block key → length block ≡ 64
+    → hmac key message ≡ bytes_of (finish (keyed 0x5c block) 64 (bytes_of (finish (keyed 0x36 block) 64 message)))
+unfolding hmac
+hmac-is key message block is size =
+    let mark = λ (it : ℕ). mixed-length it block ∙ size in
+    ap (λ it. sha256 (mixed 0x5c it ++ sha256 (mixed 0x36 it ++ message))) (sym is)
+    ∙ ap (λ it. sha256 (mixed 0x5c block ++ it)) (after-block (mixed 0x36 block) message (mark 0x36))
+    ∙ after-block (mixed 0x5c block) (bytes_of (finish (keyed 0x36 block) 64 message)) (mark 0x5c)

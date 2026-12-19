@@ -1,0 +1,69 @@
+//! PBKDF2 with HMAC-SHA-256, as in RFC 8018 and RFC 2104. Its key has 32 bytes.
+
+use crate::sha256::{START, block_of, bytes_of, compress, finish, sha256};
+
+const BLOCK: usize = 64;
+
+fn key_block(key: &[u8]) -> Vec<u8>
+    ensures value { result ≡ specs.key_block key.now }
+    ensures len { length result ≡ 64 }
+{
+    let mut block = if key.len() > BLOCK { sha256(key) } else { key.to_vec() };
+    while block.len() < BLOCK {
+        block.push(0);
+    }
+    block
+}
+
+fn mixed(mark: u8, block: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.mixed mark block.now }
+{
+    let mut out = Vec::new();
+    for &b in block {
+        out.push(b ^ mark);
+    }
+    out
+}
+
+/// The state after the password's block, which is the same for every round.
+fn keyed(mark: u8, block: &[u8]) -> [u32; 8]
+    requires { length block.now ≡ 64 }
+    ensures { result ≡ specs.keyed mark block.now }
+{
+    compress(START, block_of(&mixed(mark, block)))
+}
+
+/// The block of a digest that follows one other block.
+#[inline]
+fn digest_block(words: [u32; 8]) -> [u32; 16]
+    ensures { result ≡ specs.digest_block words }
+{
+    let [a, b, c, d, e, f, g, h] = words;
+    [a, b, c, d, e, f, g, h, 0x80000000, 0, 0, 0, 0, 0, 0, 768]
+}
+
+#[inline]
+fn xor(one: [u32; 8], other: [u32; 8]) -> [u32; 8]
+    ensures { result ≡ specs.xored one other }
+{
+    let [a, b, c, d, e, f, g, h] = one;
+    let [i, j, k, l, m, n, o, p] = other;
+    [a ^ i, b ^ j, c ^ k, d ^ l, e ^ m, f ^ n, g ^ o, h ^ p]
+}
+
+/// A key that takes `rounds` times as long to try as one hash.
+pub fn pbkdf2(password: &[u8], salt: &[u8], rounds: usize) -> Vec<u8>
+    ensures { result ≡ specs.pbkdf2 password.now salt.now rounds }
+{
+    let block = key_block(password);
+    let (inner, outer) = (keyed(0x36, &block), keyed(0x5c, &block));
+    let mut salted = salt.to_vec();
+    salted.extend_from_slice(&[0, 0, 0, 1]);
+    let mut last = finish(outer, BLOCK, &bytes_of(finish(inner, BLOCK, &salted)));
+    let mut key = last;
+    'rounds: for _ in 1..rounds {
+        last = compress(outer, digest_block(compress(inner, digest_block(last))));
+        key = xor(key, last);
+    }
+    bytes_of(key)
+}

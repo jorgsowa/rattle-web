@@ -1,0 +1,21 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+package(default_visibility = ["//visibility:public"])
+
+rattle_library(
+    name = "security",
+    deps = [
+        "//hash",
+        "//html",
+        "//http",
+        "//kernel",
+        "//router",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "security_test",
+    size = "small",
+    crate = ":security",
+)

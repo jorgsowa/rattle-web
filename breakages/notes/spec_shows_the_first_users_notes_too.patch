@@ -1,0 +1,24 @@
+Refused at: notes/proofs/Private.antt
+--- a/notes/src/site.rt
++++ b/notes/src/site.rt
+@@ -70,7 +70,7 @@
+             return pages::plain(Status::Forbidden, b"Forbidden\n");
+         };
+         if route == 1 {
+-            return pages::all(&self.store.own(user));
++            return pages::all(&self.store.own(0));
+         }
+         if route == 4 {
+             return pages::users(&self.names);
+--- a/notes/specs/Site.antt
++++ b/notes/specs/Site.antt
+@@ -62,7 +62,8 @@
+ 
+ abbrev pub shows_for : Option ℕ → (route : ℕ) → (values : List (List ℕ)) → State → Response
+ shows_for none _ _ _ = forbidden
+-shows_for (some user) route values site = shown_to route values site.names (own user site.store)
++shows_for (some user) route values site =
++    cond (eqb route 1) (all (own 0 site.store)) (shown_to route values site.names (own user site.store))
+ 
+ abbrev pub acts_for : Option ℕ → (text : List ℕ) → State → Response × State
+ acts_for none _ site = (forbidden, site)

@@ -4,7 +4,10 @@ package(default_visibility = ["//visibility:public"])
 
 rattle_library(
     name = "html",
-    deps = ["@rattle//library/std"],
+    deps = [
+        "//http",
+        "@rattle//library/std",
+    ],
 )
 
 rattle_test(

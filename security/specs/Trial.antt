@@ -1,0 +1,15 @@
+-- The site of this crate's tests. It says which user the firewall has found.
+from Rattle.http.specs.Serialize use Response, decimal_text
+from Rattle.http.types use Success, Text
+from Rattle.security.specs.Secured use Behaviour
+from Prim.Native.Nat use ℕ
+from std.List use List, []
+from std.Option use Option, none, some
+from text.TextBytes use bytes
+
+abbrev pub found : Option ℕ → Response
+found none = record { status = Success; kind = Text; headers = []; body = bytes "nobody" }
+found (some user) = record { status = Success; kind = Text; headers = []; body = decimal_text user }
+
+abbrev pub trial : {S : Type 0} → Behaviour S
+trial = record { shows = λ _ _ user _ _. found user; acts = λ site _ user _ _. (found user, site) }

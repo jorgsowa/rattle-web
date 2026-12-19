@@ -1,0 +1,142 @@
+-- Who a request comes from, and how logging in and out changes that.
+from Prim.Native.Nat use suc, ℕ, ◌-◌
+from Rattle.hash.specs.Pbkdf2 use pbkdf2
+from Rattle.http.specs.Parse use same, split
+from Rattle.http.specs.Serialize use decimal_text
+from Rattle.http.specs.Values use cookie, hex_text, number_from
+from Rattle.http.types use request-Request as Request
+from Rattle.security.types use firewall-Session as Session, firewall-User as User, password-Password as Password
+from native.Bool use eqb, leb, ltb
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from text.TextBytes use bytes
+
+-- `now` is in seconds, and `secret` is what a login before the next request would use.
+pub record Firewall : Type 0 where
+  pub users : List User
+  pub sessions : List Session
+  pub now : ℕ
+  pub secret : List ℕ
+
+abbrev pub closed : List User → Firewall
+closed users = record { users = users; sessions = []; now = 0; secret = [] }
+
+abbrev pub begun : Firewall → (now : ℕ) → (secret : List ℕ) → Firewall
+begun before now secret = record { users = before.users; sessions = before.sessions; now = now; secret = secret }
+
+-- ---- Users
+
+abbrev pub contains : (role : ℕ) → (roles : List ℕ) → Bool
+contains _ [] = false
+contains role (one ∷ rest) = eqb one role || contains role rest
+
+-- What is kept of a password.
+abbrev pub hashed : (password salt : List ℕ) → (rounds : ℕ) → Password
+hashed password salt rounds = record { rounds = rounds; salt = salt; key = pbkdf2 password salt rounds }
+
+abbrev pub is_password : Password → (password : List ℕ) → Bool
+is_password it password = same it.key (pbkdf2 password it.salt it.rounds)
+
+-- The number of the first user with this name, counting from `number`.
+abbrev pub find_name : (number : ℕ) → (name : List ℕ) → List User → Option ℕ
+find_name _ _ [] = none
+find_name number name (user ∷ rest) = cond (same user.name name) (some number) (find_name (suc number) name rest)
+
+abbrev pub has_password : (password : List ℕ) → Option User → Bool
+has_password _ none = false
+has_password password (some user) = is_password user.password password
+
+abbrev pub if_right : List User → (password : List ℕ) → Option ℕ → Option ℕ
+if_right _ _ none = none
+if_right users password (some user) = cond (has_password password (get_elem? users user)) (some user) none
+
+abbrev pub find_user : (name password : List ℕ) → List User → Option ℕ
+find_user name password users = if_right users password (find_name 0 name users)
+
+-- ---- Sessions
+
+abbrev pub is_fresh : (now since : ℕ) → Bool
+is_fresh now since = leb since now && ltb (now - since) 28800
+
+abbrev pub is_open : (now user : ℕ) → (secret : List ℕ) → List Session → Bool
+is_open _ _ _ [] = false
+is_open now user secret (session ∷ rest) =
+    (eqb session.user user && is_fresh now session.since && same session.secret secret)
+    || is_open now user secret rest
+
+abbrev pub session_id : (user : ℕ) → (secret : List ℕ) → List ℕ
+session_id user secret = decimal_text user ++ [ 45 ] ++ secret
+
+abbrev pub with_secret : (secret : List ℕ) → Option ℕ → Option (ℕ × List ℕ)
+with_secret _ none = none
+with_secret secret (some user) = some (user, secret)
+
+abbrev pub claim_of : Option (List ℕ × List ℕ) → Option (ℕ × List ℕ)
+claim_of none = none
+claim_of (some (user, secret)) = with_secret secret (number_from 0 user)
+
+abbrev pub claim : (id : List ℕ) → Option (ℕ × List ℕ)
+claim id = claim_of (split 45 id)
+
+abbrev pub claim_in : Option (List ℕ) → Option (ℕ × List ℕ)
+claim_in none = none
+claim_in (some id) = claim id
+
+-- Only the claimed user's own sessions matter, so nobody can tell whether anyone else is logged in.
+abbrev pub who_claims : (now : ℕ) → List Session → Option (ℕ × List ℕ) → Option ℕ
+who_claims _ _ none = none
+who_claims now sessions (some (user, secret)) = cond (is_open now user secret sessions) (some user) none
+
+abbrev pub who : Firewall → Request → Option ℕ
+who firewall request =
+    who_claims firewall.now firewall.sessions (claim_in (cookie (bytes "__Host-session") request.headers))
+
+abbrev pub has_role : (role : ℕ) → Option User → Bool
+has_role _ none = false
+has_role role (some user) = contains role user.roles
+
+abbrev pub accepts_user : List User → (guard : ℕ) → Option ℕ → Bool
+accepts_user _ _ none = false
+accepts_user users guard (some user) = eqb guard 0 || has_role guard (get_elem? users user)
+
+abbrev pub accepts : Firewall → (guard : ℕ) → Request → Bool
+accepts firewall guard request = accepts_user firewall.users guard (who firewall request)
+
+-- ---- Logging in and out
+
+abbrev pub without : (user : ℕ) → List Session → List Session
+without _ [] = []
+without user (session ∷ rest) = cond (eqb session.user user) (without user rest) (session ∷ without user rest)
+
+abbrev pub close : Firewall → (user : ℕ) → Firewall
+close before user =
+    record { users = before.users; sessions = without user before.sessions; now = before.now; secret = before.secret }
+
+-- The secret is used up.
+abbrev pub entered : Firewall → (user : ℕ) → Firewall
+entered before user =
+    record {
+      users = before.users;
+      sessions = without user before.sessions
+        ++ [ record { user = user; secret = hex_text before.secret; since = before.now } ];
+      now = before.now; secret = [] }
+
+abbrev pub login_as : Firewall → Option ℕ → Option (List ℕ) × Firewall
+login_as before none = (none, before)
+login_as before (some user) = (some (session_id user (hex_text before.secret)), entered before user)
+
+-- Who logs in with this name and password, if there is a secret for their session.
+abbrev pub enters : Firewall → (name password : List ℕ) → Option ℕ
+enters before name password = cond (leb 32 (length before.secret)) (find_user name password before.users) none
+
+abbrev pub login : Firewall → (name password : List ℕ) → Option (List ℕ) × Firewall
+login before name password = login_as before (enters before name password)
+
+abbrev pub close_for : Firewall → Option ℕ → Firewall
+close_for before none = before
+close_for before (some user) = close before user
+
+abbrev pub logout : Firewall → Request → Firewall
+logout before request = close_for before (who before request)

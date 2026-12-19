@@ -1,0 +1,114 @@
+//! The site's pages.
+
+use html::{AttributeName, Attributes, Tag, View, VoidTag, document};
+use http::{Kind, Response, Status};
+
+#[total]
+fn line(view: &mut View, tag: Tag, text: &[u8])
+    ensures { view.new ≡ view.old ++ specs.line tag text.now }
+{
+    let mut inside = View::new();
+    inside.text(text);
+    view.element(tag, &Attributes::new(), &inside);
+}
+
+#[total]
+fn link(view: &mut View, path: &[u8], text: &[u8])
+    ensures { view.new ≡ view.old ++ specs.link path.now text.now }
+{
+    let mut attributes = Attributes::new();
+    attributes.set(AttributeName::Href, path);
+    let mut inside = View::new();
+    inside.text(text);
+    view.element(Tag::A, &attributes, &inside);
+}
+
+/// A form with this in it and a button.
+#[total]
+fn post_form(view: &mut View, path: &[u8], fields: &View, button: &[u8])
+    ensures { view.new ≡ view.old ++ specs.post_form path.now fields.now button.now }
+{
+    let mut attributes = Attributes::new();
+    attributes.set(AttributeName::Method, b"post");
+    attributes.set(AttributeName::Action, path);
+    let mut inside = View::new();
+    inside.append(fields);
+    line(&mut inside, Tag::Button, button);
+    view.element(Tag::Form, &attributes, &inside);
+}
+
+#[total]
+fn page(title: &[u8], content: &View) -> Response
+    ensures { result ≡ specs.page title.now content.now }
+{
+    let mut view = View::new();
+    line(&mut view, Tag::H1, title);
+    view.append(content);
+    Response::new(Status::Success, Kind::Html, document(title, &view))
+}
+
+#[total]
+pub fn plain(status: Status, body: &[u8]) -> Response
+    ensures { result ≡ specs.plain status body.now }
+{
+    Response::new(status, Kind::Text, body.to_vec())
+}
+
+#[total]
+pub fn home(is_user: bool) -> Response
+    ensures { result ≡ specs.home is_user }
+{
+    let mut content = View::new();
+    if is_user {
+        link(&mut content, b"/notes", b"Your notes");
+        post_form(&mut content, b"/logout", &View::new(), b"Log out");
+    } else {
+        link(&mut content, b"/login", b"Log in");
+    }
+    page(b"Notes", &content)
+}
+
+#[total]
+fn items(lines: &[Vec<u8>]) -> View
+    ensures { result ≡ specs.items lines.now }
+{
+    let mut items = View::new();
+    for text in lines {
+        line(&mut items, Tag::Li, text);
+    }
+    items
+}
+
+#[total]
+pub fn all(notes: &[Vec<u8>]) -> Response
+    ensures { result ≡ specs.all notes.now }
+{
+    let mut attributes = Attributes::new();
+    attributes.set(AttributeName::Name, b"text");
+    let mut fields = View::new();
+    fields.void(VoidTag::Input, &attributes);
+    let mut content = View::new();
+    content.element(Tag::Ol, &Attributes::new(), &items(notes));
+    post_form(&mut content, b"/notes", &fields, b"Add");
+    link(&mut content, b"/", b"Home");
+    page(b"Your notes", &content)
+}
+
+#[total]
+pub fn one(note: &[u8]) -> Response
+    ensures { result ≡ specs.one note.now }
+{
+    let mut content = View::new();
+    line(&mut content, Tag::P, note);
+    link(&mut content, b"/notes", b"Your notes");
+    page(b"Your note", &content)
+}
+
+#[total]
+pub fn users(names: &[Vec<u8>]) -> Response
+    ensures { result ≡ specs.users names.now }
+{
+    let mut content = View::new();
+    content.element(Tag::Ul, &Attributes::new(), &items(names));
+    page(b"Users", &content)
+}

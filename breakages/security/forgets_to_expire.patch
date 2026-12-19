@@ -1,0 +1,12 @@
+Refused at: firewall-is_fresh
+--- a/security/src/firewall.rt
++++ b/security/src/firewall.rt
+@@ -112,7 +112,7 @@
+ fn is_fresh(now: u64, since: u64) -> bool
+     ensures { result ≡ specs.is_fresh now since }
+ {
+-    since <= now && now - since < LIFETIME_SECONDS as u64
++    since <= now
+ }
+ 
+ impl Firewall {

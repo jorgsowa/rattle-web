@@ -34,6 +34,23 @@ fn an_attribute_cannot_be_closed_early() {
 
 #[test]
 #[partial]
+fn a_link_cannot_leave_the_site() {
+    for path in [&b"//evil.example/"[..], b"https://evil.example/", b"javascript:alert(1)", b"/\\evil.example", b"/\t/evil.example", b""] {
+        let mut attributes = Attributes::new();
+        attributes.set(AttributeName::Href, path);
+        let mut view = View::new();
+        view.element(Tag::A, &attributes, &View::new());
+        assert_eq!(view.into_bytes(), b"<a href=\"/\"></a>");
+    }
+    let mut attributes = Attributes::new();
+    attributes.set(AttributeName::Action, b"/notes?a=1&b=2");
+    let mut view = View::new();
+    view.element(Tag::Form, &attributes, &View::new());
+    assert_eq!(view.into_bytes(), b"<form action=\"/notes?a=1&amp;b=2\"></form>");
+}
+
+#[test]
+#[partial]
 fn an_element_cannot_be_closed_early() {
     let mut inside = View::new();
     inside.text(b"</p><b>");

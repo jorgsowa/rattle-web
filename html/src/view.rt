@@ -3,6 +3,7 @@
 
 use crate::escape::{append, escape_into};
 use crate::names::{AttributeName, Tag, VoidTag};
+use http::safe_path;
 use std::marker::Model;
 
 #[derive(Drop)]
@@ -14,6 +15,16 @@ pub struct Attributes {
 impl Model for Attributes {
     ghost Value = { List ℕ };
     ghost Attributes = { λ bytes. bytes };
+}
+
+/// The value that is written. A link that might lead to another site leads to the home page.
+fn value_for(name: AttributeName, value: &[u8]) -> &[u8]
+    ensures { result.now ≡ specs.value_for name value.now }
+{
+    match name {
+        AttributeName::Href | AttributeName::Action => safe_path(value),
+        _ => value,
+    }
 }
 
 impl Attributes {
@@ -29,7 +40,7 @@ impl Attributes {
         append(&mut self.bytes, b" ");
         append(&mut self.bytes, name.name());
         append(&mut self.bytes, b"=\"");
-        escape_into(value, &mut self.bytes);
+        escape_into(value_for(name, value), &mut self.bytes);
         append(&mut self.bytes, b"\"");
     }
 }

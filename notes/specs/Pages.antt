@@ -1,0 +1,51 @@
+-- Each page, byte for byte.
+from Prim.Native.Nat use ℕ
+from Rattle.html.specs.Escape use escape
+from Rattle.html.specs.View use attribute_bytes, document_bytes, element_bytes, void_bytes
+from Rattle.html.types use
+    A, Action, Button, Form, H1, Href, Input, Li, Method, Name, Ol, P, Ul, names-Tag as Tag
+from Rattle.http.specs.Serialize use Response
+from Rattle.http.types use Html, Success, Text, response-Status as Status
+from std.Bool use Bool, cond
+from std.List use List, [], ◌++◌, ◌∷◌
+from text.TextBytes use bytes
+
+abbrev pub line : Tag → (text : List ℕ) → List ℕ
+line tag text = element_bytes tag [] (escape text)
+
+abbrev pub link : (path text : List ℕ) → List ℕ
+link path text = element_bytes A (attribute_bytes Href path) (escape text)
+
+abbrev pub post_form : (path fields button : List ℕ) → List ℕ
+post_form path fields button =
+    element_bytes Form (attribute_bytes Method (bytes "post") ++ attribute_bytes Action path) (fields ++ line Button button)
+
+abbrev pub plain : Status → List ℕ → Response
+plain status body = record { status = status; kind = Text; headers = []; body = body }
+
+abbrev pub page : (title content : List ℕ) → Response
+page title content =
+    record { status = Success; kind = Html; headers = []; body = document_bytes title (line H1 title ++ content) }
+
+abbrev pub home : (is_user : Bool) → Response
+home is_user =
+    page (bytes "Notes")
+      (cond is_user (link (bytes "/notes") (bytes "Your notes") ++ post_form (bytes "/logout") [] (bytes "Log out"))
+        (link (bytes "/login") (bytes "Log in")))
+
+abbrev pub items : List (List ℕ) → List ℕ
+items [] = []
+items (text ∷ rest) = line Li text ++ items rest
+
+abbrev pub all : (notes : List (List ℕ)) → Response
+all notes =
+    page (bytes "Your notes")
+      (element_bytes Ol [] (items notes)
+        ++ post_form (bytes "/notes") (void_bytes Input (attribute_bytes Name (bytes "text"))) (bytes "Add")
+        ++ link (bytes "/") (bytes "Home"))
+
+abbrev pub one : (note : List ℕ) → Response
+one note = page (bytes "Your note") (line P note ++ link (bytes "/notes") (bytes "Your notes"))
+
+abbrev pub users : (names : List (List ℕ)) → Response
+users names = page (bytes "Users") (element_bytes Ul [] (items names))

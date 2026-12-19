@@ -1,0 +1,128 @@
+//! A site behind the firewall. The firewall answers `/login` and `/logout` itself.
+
+use crate::firewall::{Firewall, LIFETIME_SECONDS, User};
+use crate::pages;
+use hash::{Attempt, Derived};
+use http::{Request, Response, form, same};
+use kernel::{App, Flow};
+use router::{Access, Route, Segment, Table};
+use std::marker::Model;
+ghost { from native.List use drop };
+
+/// The route of `POST /login`.
+const LOGIN: usize = 1;
+
+/// What a developer writes: the handlers. They are told who asks, and can't be reached past a route's guard.
+pub trait Site {
+    ghost behaviour: { specs.Behaviour Self };
+
+    /// Answers a GET, and can't change anything.
+    fn show(&self, route: usize, user: Option<usize>, request: &Request, values: &[Vec<u8>]) -> Response
+        ensures { result ≡ behaviour.shows self.now route user request.now values.now };
+
+    /// Answers any other request. The kernel has made sure that it comes from this site's own pages.
+    fn act(&mut self, route: usize, user: Option<usize>, request: &Request, values: &[Vec<u8>]) -> Response
+        ensures response { result ≡ (behaviour.acts self.old route user request.now values.now).0 }
+        ensures after { self.new ≡ (behaviour.acts self.old route user request.now values.now).1 };
+}
+
+#[derive(Drop)]
+pub struct Secured<S> {
+    table: Table,
+    firewall: Firewall,
+    site: S,
+    ghost has_login: { table ≡ specs.with_login (drop 3 table) },
+}
+
+impl<S> Model for Secured<S> {
+    ghost Value = { specs.State S };
+    ghost Secured = { λ table firewall site. record { routes = drop 3 table; firewall = firewall; site = site } };
+}
+
+fn word(text: &[u8]) -> Vec<Segment>
+    ensures { result ≡ specs.word text.now }
+{
+    vec![Segment::Literal(text.to_vec())]
+}
+
+impl<S: Site + Drop> Secured<S> {
+    /// Returns nothing if two routes are ambiguous, also with `/login` and `/logout`.
+    pub fn new(users: Vec<User>, routes: Vec<Route>, site: S) -> Option<Secured<S>>
+        ensures {
+            elim result [
+            | None ↦ Unit
+            | Some secured ↦ secured ≡ record { routes = routes; firewall = specs.closed users; site = site } ]
+        }
+    {
+        let mut all = Vec::new();
+        all.push(Route::new(b"GET", word(b"login"), Access::Public)?);
+        all.push(Route::new(b"POST", word(b"login"), Access::Public)?);
+        all.push(Route::new(b"POST", word(b"logout"), Access::Public)?);
+        let mut routes = routes;
+        all.append(&mut routes);
+        match Table::new(all) {
+            Ok(table) => Some(Secured { table, firewall: Firewall::new(users), site }),
+            Err(_) => None,
+        }
+    }
+}
+
+impl<S: Site> App for Secured<S> {
+    ghost app = { λ it. specs.app it };
+    ghost Answers = { λ it. specs.Answers S-Site.behaviour it };
+    ghost begun = { λ it now secret. specs.begins it now secret };
+
+    fn begin(&mut self, now: u64, secret: &[u8]) {
+        self.firewall.begin(now, secret);
+    }
+
+    fn attempt(&self, route: usize, request: &Request) -> Option<Attempt> {
+        if route != LOGIN {
+            return None;
+        }
+        self.firewall.attempt(&form(request, b"name"), &form(request, b"password"))
+    }
+
+    fn take(&mut self, ready: Derived) {
+        self.firewall.take(ready);
+    }
+
+    fn table(&self) -> &Table {
+        &self.table
+    }
+
+    fn middleware_count(&self) -> usize {
+        0
+    }
+
+    fn middleware(&self, _number: usize, request: Request) -> Flow {
+        Flow::GoesOn(request)
+    }
+
+    fn accepts(&self, guard: usize, request: &Request) -> bool {
+        self.firewall.accepts(guard, request)
+    }
+
+    fn answer(&mut self, route: usize, request: &Request, values: &[Vec<u8>]) -> Response {
+        if same(&request.method, b"GET") {
+            return match route {
+                0 => pages::asks(),
+                1 | 2 => pages::missing(),
+                _ => self.site.show(route - 3, self.firewall.who(request), request, values),
+            };
+        }
+        if route == LOGIN {
+            let (name, password) = (form(request, b"name"), form(request, b"password"));
+            return match self.firewall.login(&name, &password) {
+                Some(id) => pages::goes_home(&id, LIFETIME_SECONDS),
+                None => pages::refuses(),
+            };
+        }
+        if route < 3 {
+            self.firewall.logout(request);
+            return pages::goes_home(b"", 0);
+        }
+        let user = self.firewall.who(request);
+        self.site.act(route - 3, user, request, values)
+    }
+}

@@ -1,4 +1,4 @@
-//! The tags and attributes that a view may have. None of them holds a URL, a script or CSS.
+//! The tags and attributes that a view may have. None of them holds a script, CSS or another site's URL.
 
 /// An element with content.
 #[derive(Clone, Copy)]
@@ -27,6 +27,7 @@ pub enum Tag {
     Form,
     Label,
     Button,
+    A,
 }
 
 impl Tag {
@@ -58,6 +59,7 @@ impl Tag {
             Tag::Form => b"form",
             Tag::Label => b"label",
             Tag::Button => b"button",
+            Tag::A => b"a",
         }
     }
 }
@@ -82,7 +84,7 @@ impl VoidTag {
     }
 }
 
-/// An attribute whose value is plain text.
+/// An attribute whose value is plain text, or for `Href` and `Action` a path of this site.
 #[derive(Clone, Copy)]
 pub enum AttributeName {
     Class,
@@ -94,6 +96,8 @@ pub enum AttributeName {
     Placeholder,
     InputType,
     Value,
+    Href,
+    Action,
 }
 
 impl AttributeName {
@@ -110,6 +114,8 @@ impl AttributeName {
             AttributeName::Placeholder => b"placeholder",
             AttributeName::InputType => b"type",
             AttributeName::Value => b"value",
+            AttributeName::Href => b"href",
+            AttributeName::Action => b"action",
         }
     }
 }

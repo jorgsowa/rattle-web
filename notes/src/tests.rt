@@ -1,0 +1,147 @@
+//! From the bytes of requests to the bytes of replies, with two users and an admin.
+
+use crate::site::{ADMIN, Notes, open};
+use http::{Limits, decimal};
+use kernel::{App, respond};
+use security::{Password, Secured, User};
+
+const NOBODY: &[u8] = b"9";
+const ANN: &[u8] = b"0";
+const BOB: &[u8] = b"1";
+const ROOT: &[u8] = b"2";
+
+#[partial]
+fn site() -> Secured<Notes> {
+    let user = |name: &[u8], roles: Vec<usize>| User { name: name.to_vec(), password: Password::new(name, b"salt", 2), roles };
+    open(vec![user(b"ann", vec![]), user(b"b<b", vec![]), user(b"root", vec![ADMIN])]).unwrap()
+}
+
+/// A request in the session of a user, who got the secret 000... at login.
+#[partial]
+fn ask(site: &mut Secured<Notes>, start: &[u8], who: &[u8], body: &[u8]) -> Vec<u8> {
+    let mut input = start.to_vec();
+    input.extend_from_slice(b" HTTP/1.1\r\nHost: x\r\nSec-Fetch-Site: same-origin\r\nCookie: __Host-session=");
+    input.extend_from_slice(who);
+    input.push(b'-');
+    for _ in 0..64 {
+        input.push(b'0');
+    }
+    input.extend_from_slice(b"\r\nContent-Length: ");
+    input.extend_from_slice(&decimal(body.len()));
+    input.extend_from_slice(b"\r\n\r\n");
+    input.extend_from_slice(body);
+    site.begin(7, &[0; 32]);
+    respond(site, &Limits { max_line: 4096, max_headers: 64, max_body: 4096 }, &input).unwrap()
+}
+
+#[partial]
+fn all_in() -> Secured<Notes> {
+    let mut site = site();
+    for body in [&b"name=ann&password=ann"[..], b"name=b%3Cb&password=b%3cb", b"name=root&password=root"] {
+        assert!(ask(&mut site, b"POST /login", NOBODY, body).starts_with(b"HTTP/1.1 303 "));
+    }
+    site
+}
+
+#[partial]
+fn add(site: &mut Secured<Notes>, who: &[u8], body: &[u8]) -> Vec<u8> {
+    ask(site, b"POST /notes", who, body)
+}
+
+#[partial]
+fn contains(text: &[u8], part: &[u8]) -> bool {
+    for i in 0..text.len() {
+        if text[i..].starts_with(part) {
+            return true;
+        }
+    }
+    false
+}
+
+#[test]
+#[partial]
+fn keeps_each_users_notes() {
+    let mut site = all_in();
+    assert!(add(&mut site, ANN, b"text=buy+milk").starts_with(b"HTTP/1.1 303 See Other\r\nLocation: /notes\r\n"));
+    add(&mut site, BOB, b"text=b");
+    add(&mut site, ANN, b"text=%3Cscript%3E");
+    assert!(contains(&ask(&mut site, b"GET /notes", ANN, b""), b"<ol><li>buy milk</li><li>&lt;script&gt;</li></ol>"));
+    assert!(contains(&ask(&mut site, b"GET /notes", BOB, b""), b"<ol><li>b</li></ol>"));
+}
+
+#[test]
+#[partial]
+fn numbers_only_ones_own_notes() {
+    let mut site = all_in();
+    add(&mut site, ANN, b"text=a");
+    add(&mut site, BOB, b"text=b");
+    assert!(contains(&ask(&mut site, b"GET /notes/1", BOB, b""), b"<p>b</p>"));
+    for path in [&b"GET /notes/0"[..], b"GET /notes/2", b"GET /notes/x", b"GET /notes/99999999999999999999"] {
+        assert!(ask(&mut site, path, BOB, b"").starts_with(b"HTTP/1.1 404 "));
+    }
+}
+
+#[test]
+#[partial]
+fn asks_to_log_in() {
+    let mut site = all_in();
+    assert!(contains(&ask(&mut site, b"GET /", NOBODY, b""), b"<a href=\"/login\">Log in</a>"));
+    assert!(contains(&ask(&mut site, b"GET /", ANN, b""), b"<form method=\"post\" action=\"/logout\">"));
+    for path in [&b"GET /notes"[..], b"GET /notes/1", b"GET /users", b"POST /notes"] {
+        assert!(ask(&mut site, path, NOBODY, b"text=x").starts_with(b"HTTP/1.1 403 "));
+    }
+    assert!(contains(&ask(&mut site, b"GET /notes", ANN, b""), b"<ol></ol>"));
+}
+
+#[test]
+#[partial]
+fn shows_the_names_to_an_admin() {
+    let mut site = all_in();
+    assert!(contains(&ask(&mut site, b"GET /users", ROOT, b""), b"<ul><li>ann</li><li>b&lt;b</li><li>root</li></ul>"));
+    assert!(ask(&mut site, b"GET /users", ANN, b"").starts_with(b"HTTP/1.1 403 "));
+}
+
+#[test]
+#[partial]
+fn limits_each_user_alone() {
+    let mut site = all_in();
+    for _ in 0..100 {
+        assert!(add(&mut site, ANN, b"text=a").starts_with(b"HTTP/1.1 303 "));
+    }
+    assert!(add(&mut site, ANN, b"text=a").starts_with(b"HTTP/1.1 403 "));
+    assert!(add(&mut site, BOB, b"text=b").starts_with(b"HTTP/1.1 303 "));
+}
+
+/// What Bob gets from logging in to logging out.
+#[partial]
+fn bobs_replies(others_ask: bool) -> Vec<Vec<u8>> {
+    let mut site = site();
+    let mut replies = Vec::new();
+    for (start, body) in [
+        (&b"GET /notes"[..], &b""[..]),
+        (b"POST /login", b"name=b%3Cb&password=b%3Cb"),
+        (b"GET /notes/1", b""),
+        (b"POST /notes", b"text=b"),
+        (b"GET /notes/1", b""),
+        (b"GET /notes", b""),
+        (b"POST /logout", b""),
+        (b"GET /", b""),
+    ] {
+        if others_ask {
+            ask(&mut site, b"POST /login", NOBODY, b"name=ann&password=ann");
+            ask(&mut site, b"POST /login", NOBODY, b"name=b%3Cb&password=guess");
+            add(&mut site, ANN, b"text=a");
+            ask(&mut site, b"POST /logout", ANN, b"");
+        }
+        replies.push(ask(&mut site, start, BOB, body));
+    }
+    replies
+}
+
+#[test]
+#[partial]
+fn nobody_can_tell_who_else_is_there() {
+    let alone = bobs_replies(false);
+    assert!(alone.len() == 8 && contains(&alone[5], b"<ol><li>b</li></ol>"));
+    assert!(bobs_replies(true) == alone);
+}

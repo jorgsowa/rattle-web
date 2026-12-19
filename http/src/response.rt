@@ -1,6 +1,7 @@
 //! The response serializer. It writes the headers that frame the message itself.
 
-use crate::bytes::{append, is_token, is_value, lower, same};
+use crate::bytes::{append, is_token, is_token_byte, is_value, lower, same};
+use crate::values::safe_path;
 use std::marker::Model;
 
 #[derive(Clone, Copy)]
@@ -82,6 +83,11 @@ fn may_send(name: &[u8], value: &[u8]) -> bool
         && !same(&name, b"connection")
         && !same(&name, b"content-type")
         && !same(&name, b"x-content-type-options")
+        && !same(&name, b"content-security-policy")
+        && !same(&name, b"referrer-policy")
+        && !same(&name, b"cache-control")
+        && !same(&name, b"location")
+        && !same(&name, b"set-cookie")
 }
 
 /// Adds a number in decimal.
@@ -94,7 +100,71 @@ fn push_decimal(out: &mut Vec<u8>, n: usize)
     out.push(b'0' + (n % 10) as u8);
 }
 
+pub fn decimal(n: usize) -> Vec<u8>
+    ensures { result ≡ specs.decimal_text n }
+{
+    let mut out = Vec::new();
+    push_decimal(&mut out, n);
+    out
+}
+
+fn is_cookie_text(text: &[u8]) -> bool
+    ensures { result ≡ specs.all_are specs.is_token_byte text.now }
+{
+    for &b in text {
+        if !is_token_byte(b) {
+            return false;
+        }
+    }
+    true
+}
+
+/// The headers that tell a browser what it may do with a page.
+fn browser_rules() -> &'static [u8]
+    ensures { result.now ≡ specs.with_breaks specs.browser_rules }
+{
+    b"X-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'\r\nReferrer-Policy: same-origin\r\nCache-Control: no-store\r\n"
+}
+
+fn session_cookie(id: &[u8], seconds: usize) -> Vec<u8>
+    ensures { result ≡ specs.session_cookie id.now seconds }
+{
+    let mut out = Vec::new();
+    append(&mut out, b"__Host-session=");
+    append(&mut out, id);
+    append(&mut out, b"; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=");
+    push_decimal(&mut out, seconds);
+    out
+}
+
 impl Response {
+    /// Sends the browser to a path of this site, or to the home page if the path might lead elsewhere.
+    pub fn redirect(path: &[u8]) -> Response
+        ensures { result ≡ specs.redirect path.now }
+    {
+        let mut headers = Vec::new();
+        headers.push((b"Location".to_vec(), safe_path(path).to_vec()));
+        Response { status: Status::SeeOther, kind: Kind::Text, headers, body: Vec::new() }
+    }
+
+    /// Adds the session's cookie and returns true, or returns false if a cookie can't hold the id.
+    pub fn set_session(&mut self, id: &[u8], seconds: usize) -> bool
+        ensures answer { result ≡ specs.all_are specs.is_token_byte id.now }
+        ensures status { self.new.status ≡ self.old.status }
+        ensures kind { self.new.kind ≡ self.old.kind }
+        ensures body { self.new.body ≡ self.old.body }
+        ensures headers {
+            self.new.headers
+            ≡ self.old.headers ++ cond result [ specs.session_field id.now seconds ] []
+        }
+    {
+        if !is_cookie_text(id) {
+            return false;
+        }
+        self.headers.push((b"Set-Cookie".to_vec(), session_cookie(id, seconds)));
+        true
+    }
+
     pub fn new(status: Status, kind: Kind, body: Vec<u8>) -> Response
         ensures { result ≡ record { status = status; kind = kind; headers = []; body = body } }
     {
@@ -120,6 +190,7 @@ impl Response {
 
     pub fn serialize(&self) -> Vec<u8>
         ensures value { result ≡ specs.serialize self.now }
+        ensures sendable { specs.AreSendable self.now.headers }
         ensures unbroken { specs.AreUnbroken (specs.head_lines self.now) }
         ensures framed { specs.decimal (specs.decimal_text (length self.now.body)) ≡ length self.now.body }
     {
@@ -135,7 +206,9 @@ impl Response {
         }
         append(&mut out, b"Content-Type: ");
         append(&mut out, self.kind.text());
-        append(&mut out, b"\r\nX-Content-Type-Options: nosniff\r\nContent-Length: ");
+        append(&mut out, b"\r\n");
+        append(&mut out, browser_rules());
+        append(&mut out, b"Content-Length: ");
         push_decimal(&mut out, self.body.len());
         append(&mut out, b"\r\nConnection: close\r\n\r\n");
         append(&mut out, &self.body);

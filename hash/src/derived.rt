@@ -1,0 +1,38 @@
+//! Keys that are derived before they are needed, since that takes long.
+
+use crate::pbkdf2::pbkdf2;
+
+#[derive(Drop)]
+pub struct Attempt {
+    pub password: Vec<u8>,
+    pub salt: Vec<u8>,
+    pub rounds: usize,
+}
+
+/// A key that is proved to be the one for its attempt, so whoever gets it needn't trust where it comes from.
+#[derive(Drop)]
+pub struct Derived {
+    attempt: Attempt,
+    key: Vec<u8>,
+    ghost is_right: { key ≡ specs.pbkdf2 attempt.password attempt.salt attempt.rounds },
+}
+
+impl Attempt {
+    pub fn derive(self) -> Derived {
+        let key = pbkdf2(&self.password, &self.salt, self.rounds);
+        Derived { attempt: self, key }
+    }
+}
+
+/// A password's key. This is quick if it is the one that is ready.
+pub fn key_of(ready: &Option<Derived>, password: &[u8], salt: &[u8], rounds: usize) -> Vec<u8>
+    ensures { result ≡ specs.pbkdf2 password.now salt.now rounds }
+{
+    if let Some(ready) = ready {
+        let attempt = &ready.attempt;
+        if attempt.rounds == rounds && *attempt.password == *password && *attempt.salt == *salt {
+            return ready.key.to_vec();
+        }
+    }
+    pbkdf2(password, salt, rounds)
+}

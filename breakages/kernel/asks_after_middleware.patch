@@ -1,0 +1,16 @@
+Refused at: handle-handle
+--- a/kernel/src/handle.rt
++++ b/kernel/src/handle.rt
+@@ -66,11 +66,11 @@
+     ensures unforged { specs.is_ours request ≡ false → app.new ≡ app.old }
+     ensures answer { specs.IsAnswer (A-App.app app.old) (A-App.Answers app.old) request app.old result app.new }
+ {
+-    let is_ours = is_same_origin(&request);
+     let request = match run_chain(app, request) {
+         Flow::GoesOn(request) => request,
+         Flow::Stops(response) => return response,
+     };
++    let is_ours = is_same_origin(&request);
+     match app.table().dispatch(&request.method, path_of(&request.target)) {
+         Outcome::NotFound => plain(Status::NotFound, b"Not found\n"),
+         Outcome::MethodNotAllowed => plain(Status::MethodNotAllowed, b"Method not allowed\n"),

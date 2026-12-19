@@ -1,7 +1,7 @@
 Refused at: site-impl-App-for-Site-accepts
 --- a/demo/src/site.rt
 +++ b/demo/src/site.rt
-@@ -67,9 +67,6 @@
+@@ -69,9 +69,6 @@
  
      #[total]
      fn accepts(&self, guard: usize, request: &Request) -> bool {

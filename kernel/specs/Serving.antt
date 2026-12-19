@@ -8,8 +8,9 @@ from Rattle.http.types use
     NotImplemented, Rejected, RepeatedLength, TooManyHeaders, TransferEncoding,
     VersionNotSupported, request-Limits as Limits, request-Outcome as Outcome,
     request-Reason as Reason, response-Status as Status
-from Rattle.kernel.specs.Handling use App, IsAnswer, Promise, plain
+from Rattle.kernel.specs.Handling use App, IsAnswer, Promise, is_ours, plain
 from native.List use length
+from std.Bool use false
 from std.List use List
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
@@ -31,15 +32,29 @@ refusal_status BodyTooLong = ContentTooLarge
 abbrev pub refusal : Reason → Response
 refusal reason = plain (refusal_status reason) (bytes "Refused\n")
 
--- An incomplete request has no reply yet, a refused one never reaches the application, and a whole one is answered by it.
-abbrev pub IsReplyTo : App → Promise → Outcome → Option (List ℕ) → Type 0
-IsReplyTo _ _ Incomplete reply = reply ≡ none
-IsReplyTo _ _ (Rejected reason) reply = reply ≡ some (serialize (refusal reason))
-IsReplyTo app Answers (Complete request _) reply =
-    (response : Response) × IsAnswer app Answers request response × (reply ≡ some (serialize response))
+-- An incomplete request has no reply yet, a refused one never reaches the application, and only a whole one may change it.
+abbrev pub IsReplyTo : {State : Type 0} → App → Promise State → Outcome
+    → (before : State) → Option (List ℕ) → (after : State) → Type 0
+IsReplyTo _ _ Incomplete before reply after = (reply ≡ none) × (after ≡ before)
+IsReplyTo _ _ (Rejected reason) before reply after =
+    (reply ≡ some (serialize (refusal reason))) × (after ≡ before)
+IsReplyTo app Answers (Complete request _) before reply after =
+    (response : Response) × IsAnswer app Answers request before response after
+    × (reply ≡ some (serialize response))
 
-abbrev pub IsReply : App → Promise → Limits → (input : List ℕ) → Option (List ℕ) → Type 0
-IsReply app Answers limits input reply = IsReplyTo app Answers (parse limits input) reply
+abbrev pub IsReply : {State : Type 0} → App → Promise State → Limits → (input : List ℕ)
+    → (before : State) → Option (List ℕ) → (after : State) → Type 0
+IsReply app Answers limits input before reply after =
+    IsReplyTo app Answers (parse limits input) before reply after
+
+-- Another site can make a browser send a request here, but not one that changes anything.
+abbrev pub IsUnforgedBy : {State : Type 0} → Outcome → (before after : State) → Type 0
+IsUnforgedBy Incomplete before after = after ≡ before
+IsUnforgedBy (Rejected _) before after = after ≡ before
+IsUnforgedBy (Complete request _) before after = is_ours request ≡ false → after ≡ before
+
+abbrev pub IsUnforged : {State : Type 0} → Limits → (input : List ℕ) → (before after : State) → Type 0
+IsUnforged limits input before after = IsUnforgedBy (parse limits input) before after
 
 -- A connection without a reply has sent less than the limit.
 abbrev pub IsBounded : Limits → (input : List ℕ) → Option (List ℕ) → Type 0

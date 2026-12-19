@@ -1,0 +1,21 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Answers {𝓁} ⦃this_target : ThisTarget⦄ where
+from Rattle.store.crate.proofs.Rules use default_tactic
+use Rattle.store.crate.needs {𝓁} as goal
+from Rattle.store.specs.Lemmas.Rows use own-mine, own-others
+from std.List use [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+pub table-impl-Store-add-returns-clause-mine : goal.table-impl-Store-add-returns-clause-mine-goal
+table-impl-Store-add-returns-clause-mine known =
+    let owner = known.args.owner in
+    let is : known.borrow-push.new ≡ known.fields_of-self.rows ++ [ (owner, known.args.text.now) ] =
+      grind default_tactic in
+    rw (known.end-self, known.fields_of-self.is, is) (own-mine owner known.fields_of-self.rows known.args.text.now)
+
+pub table-impl-Store-add-returns-clause-others : goal.table-impl-Store-add-returns-clause-others-goal
+table-impl-Store-add-returns-clause-others known = λ other apart.
+    let owner = known.args.owner in
+    let is : known.borrow-push.new ≡ known.fields_of-self.rows ++ [ (owner, known.args.text.now) ] =
+      grind default_tactic in
+    rw (known.end-self, known.fields_of-self.is, is) (own-others owner other known.fields_of-self.rows known.args.text.now apart)

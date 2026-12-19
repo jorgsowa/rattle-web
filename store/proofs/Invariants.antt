@@ -1,0 +1,25 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌+◌, ◌≤◌
+use Rattle.store.crate.given {𝓁} as goal
+from Rattle.store.specs.Table use own
+from native.List use get_elem?, length
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub table-impl-Store-count : goal.table-impl-Store-count-given {0}
+table-impl-Store-count = record {
+  loop-row = λ now.
+      (now.count + length (own now.owner now.row-iterator) ≡ length (own now.owner now.self.now))
+      × (now.count + length now.row-iterator ≤ length now.self.now);
+}
+
+abbrev pub table-impl-Store-own : goal.table-impl-Store-own-given {0}
+table-impl-Store-own = record {
+  loop-row = λ now. now.own ++ own now.owner now.row-iterator ≡ own now.owner now.self.now;
+}
+
+abbrev pub table-impl-Store-get : goal.table-impl-Store-get-given {0}
+table-impl-Store-get = record {
+  loop-row = λ now. get_elem? (own now.owner now.row-iterator) now.left ≡ get_elem? (own now.owner now.self.now) now.number;
+}

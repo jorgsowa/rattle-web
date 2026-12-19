@@ -1,0 +1,14 @@
+Refused at: table-impl-Store-own
+--- a/store/src/table.rt
++++ b/store/src/table.rt
+@@ -49,9 +49,7 @@
+     {
+         let mut own = Vec::new();
+         for row in &self.rows {
+-            if row.0 == owner {
+-                own.push(row.1.to_vec());
+-            }
++            own.push(row.1.to_vec());
+         }
+         own
+     }

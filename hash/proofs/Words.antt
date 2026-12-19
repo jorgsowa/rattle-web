@@ -1,0 +1,94 @@
+-- Lists of a known length, and words as bytes.
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.bits use big_endian, of_big_endian
+from Rattle.hash.specs.Pbkdf2 use mixed, xored
+from Rattle.hash.specs.Sha256 use add32, added, block_of, bytes_of, next, round, round_of, shifted, word, word_at
+from native.Bits use bit_xor-div-two-pow, bit_xor-mod-two-pow
+from native.List use
+    drop, drop-eq-get_or-cons, drop_of_length-le, get_elem?, get_or-append, length, length-append, replicate
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub at : (l : List ℕ) (i : ℕ) {x : ℕ} → get_elem? l i ≡ some x → word l i ≡ x
+at [] i bad = absurd cc
+at (y ∷ l) zero is = cc
+at (y ∷ l) (suc i) is = at l i is
+
+abbrev pub items : (count from : ℕ) → List ℕ → List ℕ
+items zero _ _ = []
+items (suc count) from l = word l from ∷ items count (suc from) l
+
+pub listed-from : (count from : ℕ) (l : List ℕ) → length l ≡ from + count → drop from l ≡ items count from l
+listed-from zero from l is = drop_of_length-le l {i = from} (omega is)
+listed-from (suc count) from l is =
+    drop-eq-get_or-cons l from 0 (omega is)
+    ∙ ap (λ it. word l from ∷ it) (listed-from count (suc from) l (omega is))
+
+pub listed : (count : ℕ) (l : List ℕ) → length l ≡ count → l ≡ items count 0 l
+listed count l is = listed-from count 0 l (omega is)
+
+pub round-of : (v : List ℕ) (a b c d e f g h sum : ℕ)
+    → word v 0 ≡ a → word v 1 ≡ b → word v 2 ≡ c → word v 3 ≡ d → word v 4 ≡ e → word v 5 ≡ f → word v 6 ≡ g → word v 7 ≡ h
+    → round v sum ≡ round_of a b c d e f g h sum
+unfolding round
+round-of v a b c d e f g h sum p0 p1 p2 p3 p4 p5 p6 p7 = rw (p0, p1, p2, p3, p4, p5, p6, p7) refl
+
+pub shifted-is : (w : List ℕ) → length w ≡ 16
+    → shifted w ≡ items 15 1 w ++ [ next (word w 0) (word w 1) (word w 9) (word w 14) ]
+unfolding shifted
+shifted-is w is =
+    ap (λ it. it ++ [ next (word w 0) (word w 1) (word w 9) (word w 14) ]) (listed-from 15 1 w is)
+
+pub added-is : (one other : List ℕ) → length one ≡ 8 → length other ≡ 8
+    → added one other
+      ≡ [ add32 (word one 0) (word other 0), add32 (word one 1) (word other 1), add32 (word one 2) (word other 2), add32 (word one 3) (word other 3),
+          add32 (word one 4) (word other 4), add32 (word one 5) (word other 5), add32 (word one 6) (word other 6), add32 (word one 7) (word other 7) ]
+added-is one other is too =
+    ap (λ it. added it other) (listed 8 one is) ∙ ap (λ it. added (items 8 0 one) it) (listed 8 other too)
+
+-- ---- Bytes
+
+pub bytes_of-length : (words : List ℕ) → length (bytes_of words) ≡ 4 * length words
+bytes_of-length [] = refl
+bytes_of-length (_ ∷ words) = omega (bytes_of-length words)
+
+pub word-back : (x : ℕ) → x < 2 ^ 32 → of_big_endian (big_endian 4 x) ≡ x
+word-back x below = omega below
+
+byte-xor : (k x y : ℕ) → bit_xor x y / 2 ^ k % 256 ≡ bit_xor (x / 2 ^ k % 256) (y / 2 ^ k % 256)
+byte-xor k x y = ap (λ it. it % 256) (bit_xor-div-two-pow k x y) ∙ bit_xor-mod-two-pow 8 (x / 2 ^ k) (y / 2 ^ k)
+
+pub xored-bytes : (one other : List ℕ) → xored (bytes_of one) (bytes_of other) ≡ bytes_of (xored one other)
+xored-bytes [] other = refl
+xored-bytes (x ∷ one) [] = refl
+xored-bytes (x ∷ one) (y ∷ other) =
+    rw (byte-xor 24 x y, byte-xor 16 x y, byte-xor 8 x y, byte-xor 0 x y, xored-bytes one other) refl
+
+pub mixed-length : (mark : ℕ) (block : List ℕ) → length (mixed mark block) ≡ length block
+mixed-length mark [] = refl
+mixed-length mark (_ ∷ block) = ap suc (mixed-length mark block)
+
+-- ---- Filling up with zeros
+
+pub fill : (out : List ℕ) (count : ℕ) → (out ++ [ 0 ]) ++ replicate count 0 ≡ out ++ replicate (suc count) 0
+unfolding replicate
+fill out count = append_assoc out [ 0 ] (replicate count 0)
+
+-- ---- A block
+
+pub word_at-append : (bytes more : List ℕ) (i : ℕ) → i + 4 ≤ length bytes → word_at (bytes ++ more) i ≡ word_at bytes i
+word_at-append bytes more i fits =
+    rw (get_or-append bytes more 0 i (omega fits), get_or-append bytes more 0 (i + 1) (omega fits),
+        get_or-append bytes more 0 (i + 2) (omega fits), get_or-append bytes more 0 (i + 3) (omega fits)) refl
+
+pub block_of-append : (bytes more : List ℕ) → length bytes ≡ 64 → block_of (bytes ++ more) ≡ block_of bytes
+block_of-append bytes more is =
+    rw (word_at-append bytes more 0 (omega is), word_at-append bytes more 4 (omega is),
+        word_at-append bytes more 8 (omega is), word_at-append bytes more 12 (omega is),
+        word_at-append bytes more 16 (omega is), word_at-append bytes more 20 (omega is),
+        word_at-append bytes more 24 (omega is), word_at-append bytes more 28 (omega is),
+        word_at-append bytes more 32 (omega is), word_at-append bytes more 36 (omega is),
+        word_at-append bytes more 40 (omega is), word_at-append bytes more 44 (omega is),
+        word_at-append bytes more 48 (omega is), word_at-append bytes more 52 (omega is),
+        word_at-append bytes more 56 (omega is), word_at-append bytes more 60 (omega is)) refl

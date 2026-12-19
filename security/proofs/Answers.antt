@@ -1,0 +1,44 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Answers {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+use Rattle.security.crate.needs {𝓁} as goal
+from Rattle.core.specs.slice use Gets, HasAt
+from Rattle.security.crate.proofs.Rules use default_tactic
+from Rattle.security.types use firewall-User as User
+from RattleOwnership.References use RefValue
+from native.List use get_elem?-eq-none, length
+from std.Logic use inl, inr
+from std.Option use Option
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub firewall-has_role-returns : goal.firewall-has_role-returns-goal
+firewall-has_role-returns known =
+    elim known.match-get.branch [
+    | inl way ↦
+        let past : known.args.user < length known.args.users.now → ⊥ = subst picked way.in-None.is known.get.ensures.value in
+        let nobody = get_elem?-eq-none known.args.users.now {n = known.args.user} (omega past) in
+        grind (default_tactic, nobody)
+    | inr way ↦
+        let (_, at) = subst picked way.in-Some.is known.get.ensures.value in
+        grind (default_tactic, at) ]
+  where
+    picked : Option (RefValue User) → Type 0
+    picked it =
+        Gets (known.args.user < length known.args.users.now)
+          (λ element. HasAt known.args.users.now known.args.user element.now) it
+
+pub firewall-has_password-returns : goal.firewall-has_password-returns-goal
+firewall-has_password-returns known =
+    elim known.match-get.branch [
+    | inl way ↦
+        let past : known.args.user < length known.args.users.now → ⊥ = subst picked way.in-None.is known.get.ensures.value in
+        let nobody = get_elem?-eq-none known.args.users.now {n = known.args.user} (omega past) in
+        grind (default_tactic, nobody)
+    | inr way ↦
+        let (_, at) = subst picked way.in-Some.is known.get.ensures.value in
+        grind (default_tactic, at) ]
+  where
+    picked : Option (RefValue User) → Type 0
+    picked it =
+        Gets (known.args.user < length known.args.users.now)
+          (λ element. HasAt known.args.users.now known.args.user element.now) it

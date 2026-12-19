@@ -1,0 +1,14 @@
+-- The database's one table, and what an owner sees of it.
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+
+-- An owner's number and a text.
+abbrev pub Row : Type 0
+Row = ℕ × List ℕ
+
+-- An owner's texts, in the order in which they were added.
+abbrev pub own : (owner : ℕ) → List Row → List (List ℕ)
+own _ [] = []
+own owner ((who, text) ∷ rest) = cond (eqb who owner) (text ∷ own owner rest) (own owner rest)

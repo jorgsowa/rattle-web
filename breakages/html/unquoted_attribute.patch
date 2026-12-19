@@ -1,12 +1,12 @@
 Refused at: view-impl-Attributes-set
 --- a/html/src/view.rt
 +++ b/html/src/view.rt
-@@ -28,7 +28,7 @@
+@@ -39,7 +39,7 @@
      {
          append(&mut self.bytes, b" ");
          append(&mut self.bytes, name.name());
 -        append(&mut self.bytes, b"=\"");
 +        append(&mut self.bytes, b"=");
-         escape_into(value, &mut self.bytes);
+         escape_into(value_for(name, value), &mut self.bytes);
          append(&mut self.bytes, b"\"");
      }

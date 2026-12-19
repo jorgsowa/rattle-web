@@ -1,0 +1,11 @@
+Refused at: site-impl-Site-new
+--- a/demo/src/site.rt
++++ b/demo/src/site.rt
+@@ -35,7 +35,6 @@
+         match Table::new(routes) {
+             Ok(table) => {
+                 let mut credential = b"Bearer ".to_vec();
+-                credential.extend_from_slice(token);
+                 Some(Site { table, credential })
+             }
+             Err(_) => None,

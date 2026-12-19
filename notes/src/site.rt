@@ -1,0 +1,99 @@
+//! The routes and the handlers. The firewall decides who may reach them, and tells them who it is.
+
+use crate::pages;
+use http::{Request, Response, Status, form, number};
+use router::{Access, Route, Segment};
+use security::{Secured, Site, User};
+use std::marker::Model;
+use store::Store;
+
+/// For each user, so that nobody can use up another's room.
+const MAX_NOTES: usize = 100;
+/// The role of whoever may see the users' names.
+pub const ADMIN: usize = 1;
+
+#[derive(Drop)]
+pub struct Notes {
+    names: Vec<Vec<u8>>,
+    store: Store,
+}
+
+impl Model for Notes {
+    ghost Value = { specs.State };
+    ghost Notes = { λ names store. record { names = names; store = store } };
+}
+
+#[total]
+fn word(text: &[u8]) -> Segment
+    ensures { result ≡ specs.word text.now }
+{
+    Segment::Literal(text.to_vec())
+}
+
+#[total]
+fn names_of(users: &[User]) -> Vec<Vec<u8>>
+    ensures { result ≡ specs.names_of users.now }
+{
+    let mut names = Vec::new();
+    for user in users {
+        names.push(user.name.to_vec());
+    }
+    names
+}
+
+/// The whole application, or nothing if two routes are ambiguous.
+#[total]
+pub fn open(users: Vec<User>) -> Option<Secured<Notes>>
+    ensures site { elim result [ None ↦ Unit | Some site ↦ site ≡ specs.start users ] }
+    ensures apart { specs.AreNotesApart users }
+    ensures password { specs.NotesNeedPassword users }
+{
+    let mut routes = Vec::new();
+    routes.push(Route::new(b"GET", vec![word(b"")], Access::Public)?);
+    routes.push(Route::new(b"GET", vec![word(b"notes")], Access::Guarded(0))?);
+    routes.push(Route::new(b"POST", vec![word(b"notes")], Access::Guarded(0))?);
+    routes.push(Route::new(b"GET", vec![word(b"notes"), Segment::Param(b"number".to_vec())], Access::Guarded(0))?);
+    routes.push(Route::new(b"GET", vec![word(b"users")], Access::Guarded(ADMIN))?);
+    let names = names_of(&users);
+    Secured::new(users, routes, Notes { names, store: Store::new() })
+}
+
+impl Site for Notes {
+    ghost behaviour = { specs.behaviour };
+
+    #[total]
+    fn show(&self, route: usize, user: Option<usize>, _request: &Request, values: &[Vec<u8>]) -> Response {
+        if route == 0 {
+            return pages::home(user.is_some());
+        }
+        let Some(user) = user else {
+            return pages::plain(Status::Forbidden, b"Forbidden\n");
+        };
+        if route == 1 {
+            return pages::all(&self.store.own(user));
+        }
+        if route == 4 {
+            return pages::users(&self.names);
+        }
+        let number = if values.is_empty() { None } else { number(&values[0]) };
+        match number {
+            Some(number) if number > 0 => match self.store.get(user, number - 1) {
+                Some(note) => pages::one(&note),
+                None => pages::plain(Status::NotFound, b"Not found\n"),
+            },
+            _ => pages::plain(Status::NotFound, b"Not found\n"),
+        }
+    }
+
+    #[total]
+    fn act(&mut self, _route: usize, user: Option<usize>, request: &Request, _values: &[Vec<u8>]) -> Response {
+        let Some(user) = user else {
+            return pages::plain(Status::Forbidden, b"Forbidden\n");
+        };
+        if self.store.count(user) >= MAX_NOTES {
+            return pages::plain(Status::Forbidden, b"You have no room for another note\n");
+        }
+        self.store.add(user, &form(request, b"text"));
+        Response::redirect(b"/notes")
+    }
+}

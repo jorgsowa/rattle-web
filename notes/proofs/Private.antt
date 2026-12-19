@@ -1,0 +1,88 @@
+-- The handlers look at and change only the notes of the user they are for.
+from Prim.Native.Nat use ℕ
+from Rattle.http.specs.Serialize use Response, redirect
+from Rattle.http.specs.Values use form
+from Rattle.http.types use Forbidden
+from Rattle.notes.specs.Pages use home, plain
+from Rattle.notes.specs.Site use State, acts_for, behaviour, is_some, shown_to, shows_for
+from Rattle.security.specs.Isolation use IsPrivate, is_same
+from Rattle.store.specs.Lemmas.Rows use own-mine, own-others
+from Rattle.store.specs.Table use Row, own
+from native.Bool use eqb, eqb-eq-false_iff, leb
+from native.List use length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from text.TextBytes use bytes
+
+abbrev pub notes_of : (person : Option ℕ) → List Row → List (List ℕ)
+notes_of none _ = []
+notes_of (some user) store = own user store
+
+-- The users' names never change, and everything else that a person may see is their own.
+abbrev pub view : (person : Option ℕ) → State → List (List ℕ) × List (List ℕ)
+view person site = (site.names, notes_of person site.store)
+
+shows-same : (user : Option ℕ) (route : ℕ) (values : List (List ℕ)) (one other : State)
+    → view user one ≡ view user other → shows_for user route values one ≡ shows_for user route values other
+shows-same none route values one other same = refl
+shows-same (some user) route values one other same = ap (λ it. shown_to route values it.0 it.1) same
+
+mod _ (user : ℕ) (text : List ℕ) where
+  -- `acts_for`, with its choice as an argument.
+  abbrev chosen : (is_full : Bool) → State → Response × State
+  chosen is_full site =
+      cond is_full (plain Forbidden (bytes "You have no room for another note\n"), site)
+        (redirect (bytes "/notes"), record { names = site.names; store = site.store ++ [ (user, text) ] })
+
+  chosen-same : (is_full : Bool) (one other : State) → view (some user) one ≡ view (some user) other
+      → ((chosen is_full one).0 ≡ (chosen is_full other).0)
+        × (view (some user) (chosen is_full one).1 ≡ view (some user) (chosen is_full other).1)
+  chosen-same true one other same = (refl, same)
+  chosen-same false one other same =
+      (refl,
+        ap (λ it. (one.names, it)) (own-mine user one.store text)
+        ∙ ap (λ it. (it.0, it.1 ++ [ text ])) same
+        ∙ sym (ap (λ it. (other.names, it)) (own-mine user other.store text)))
+
+  chosen-apart : (is_full : Bool) (person : Option ℕ) (site : State) → is_same (some user) person ≡ false
+      → view person (chosen is_full site).1 ≡ view person site
+  chosen-apart true person site _ = refl
+  chosen-apart false none site _ = refl
+  chosen-apart false (some other) site apart =
+      ap (λ it. (site.names, it))
+        (own-others user other site.store text (λ same. (eqb-eq-false_iff user other).0 apart (sym same)))
+
+acts-same : (user : Option ℕ) (text : List ℕ) (one other : State) → view user one ≡ view user other
+    → ((acts_for user text one).0 ≡ (acts_for user text other).0)
+      × (view user (acts_for user text one).1 ≡ view user (acts_for user text other).1)
+acts-same none text one other same = (refl, same)
+acts-same (some user) text one other same =
+    let is_full = leb 100 (length (own user one.store)) in
+    subst (λ it.
+        ((chosen user text is_full one).0 ≡ (chosen user text it other).0)
+        × (view (some user) (chosen user text is_full one).1 ≡ view (some user) (chosen user text it other).1))
+      (ap (λ it. leb 100 (length it.1)) same)
+      (chosen-same user text is_full one other same)
+
+acts-other : (user person : Option ℕ) (text : List ℕ) (site : State) → is_same user person ≡ false
+    → view person (acts_for user text site).1 ≡ view person site
+acts-other none person text site _ = refl
+acts-other (some user) person text site apart =
+    chosen-apart user text (leb 100 (length (own user site.store))) person site apart
+
+pub private : IsPrivate behaviour view
+private =
+    record {
+      shows-alike = λ one other route user request values same.
+          either (eqb route 0) (home (is_some user)) (shows-same user route values one other same);
+      acts-alike = λ one other route user request values same.
+          acts-same user (form (bytes "text") request.body) one other same;
+      acts-apart = λ site route user request values person apart.
+          acts-other user person (form (bytes "text") request.body) site apart }
+  where
+    either : (is_home : Bool) (front : Response) {one other : Response} → one ≡ other
+        → cond is_home front one ≡ cond is_home front other
+    either true front _ = refl
+    either false front same = same
