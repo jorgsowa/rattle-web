@@ -1,0 +1,12 @@
+Refused at: goal admin-requires, line 82
+--- a/demo/src/site.rt
++++ b/demo/src/site.rt
+@@ -79,7 +79,7 @@
+         match route {
+             0 => pages::home(),
+             1 => pages::post(if values.is_empty() { b"" } else { &values[0] }),
+-            2 => pages::contact(),
++            2 => pages::admin(&self.credential, request),
+             3 => pages::received(&form::field(&request.body, b"message")),
+             _ => pages::admin(&self.credential, request),
+         }

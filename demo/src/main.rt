@@ -1,0 +1,36 @@
+//! The demo site.
+
+#![targets("x86_64-linux")]
+
+mod form;
+mod pages;
+mod site;
+#[cfg(test)]
+mod tests;
+
+use http::Limits;
+use site::Site;
+use std::{env, process};
+
+const WORKERS: usize = 4;
+const MIN_TOKEN: usize = 16;
+
+#[unconfined]
+fn main() {
+    let address = env::var("DEMO_ADDRESS").unwrap_or("127.0.0.1:8080".to_string());
+    let token = env::var("DEMO_TOKEN").unwrap_or(String::new());
+    if token.len() < MIN_TOKEN {
+        eprintln!("DEMO_TOKEN has to be at least {MIN_TOKEN} bytes long");
+        process::exit(2);
+    }
+    let Some(site) = Site::new(token.as_bytes()) else {
+        eprintln!("two routes are ambiguous");
+        process::exit(2);
+    };
+    let limits = Limits { max_line: 4096, max_headers: 64, max_body: 65536 };
+    println!("listening on {address}");
+    if let Err(error) = server::serve(site, limits, &address, WORKERS) {
+        eprintln!("{error}");
+        process::exit(1);
+    }
+}

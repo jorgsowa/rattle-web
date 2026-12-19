@@ -1,0 +1,63 @@
+//! From the bytes of a request to the bytes of the demo's reply.
+
+use crate::site::Site;
+use http::Limits;
+use kernel::respond;
+
+#[partial]
+fn reply(input: &[u8]) -> Vec<u8> {
+    let limits = Limits { max_line: 4096, max_headers: 64, max_body: 65536 };
+    respond(&Site::new(b"a-long-demo-token").unwrap(), &limits, input).unwrap()
+}
+
+#[partial]
+fn contains(text: &[u8], part: &[u8]) -> bool {
+    for i in 0..text.len() {
+        if text[i..].starts_with(part) {
+            return true;
+        }
+    }
+    false
+}
+
+#[test]
+#[partial]
+fn serves_the_pages() {
+    assert!(reply(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n").starts_with(b"HTTP/1.1 200 OK\r\n"));
+    assert!(contains(&reply(b"GET /posts/7?a=b HTTP/1.1\r\nHost: x\r\n\r\n"), b"<p>7</p>"));
+    assert!(contains(&reply(b"GET /contact HTTP/1.1\r\nHost: x\r\n\r\n"), b"<form method=\"post\">"));
+}
+
+#[test]
+#[partial]
+fn escapes_what_the_client_sent() {
+    let posted = reply(b"POST /contact HTTP/1.1\r\nHost: x\r\nContent-Length: 27\r\n\r\nmessage=%3Cscript%3E+%26%zz");
+    assert!(contains(&posted, b"<p>&lt;script&gt; &amp;%zz</p>"));
+    assert!(contains(&reply(b"GET /posts/<b>'\"& HTTP/1.1\r\nHost: x\r\n\r\n"), b"<p>&lt;b&gt;&#39;&quot;&amp;</p>"));
+}
+
+#[test]
+#[partial]
+fn guards_the_admin_page() {
+    assert!(reply(b"GET /admin HTTP/1.1\r\nHost: x\r\n\r\n").starts_with(b"HTTP/1.1 403 "));
+    assert!(reply(b"GET /admin HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer a-long-demo-tokem\r\n\r\n").starts_with(b"HTTP/1.1 403 "));
+    assert!(reply(b"GET /admin HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer a-long-demo-token\r\nAuthorization: x\r\n\r\n").starts_with(b"HTTP/1.1 403 "));
+    assert!(reply(b"GET /admin HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer a-long-demo-token\r\n\r\n").starts_with(b"HTTP/1.1 200 "));
+}
+
+#[test]
+#[partial]
+fn says_how_to_read_every_reply() {
+    let html = b"Content-Type: text/html; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\n";
+    let text = b"Content-Type: text/plain; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\n";
+    assert!(contains(&reply(b"GET /posts/1 HTTP/1.1\r\nHost: x\r\n\r\n"), html));
+    assert!(contains(&reply(b"GET /admin HTTP/1.1\r\nHost: x\r\n\r\n"), text));
+    assert!(contains(&reply(b"GET /none HTTP/1.1\r\nHost: x\r\n\r\n"), text));
+    assert!(contains(&reply(b"GET / HTTP/1.1\n"), text));
+}
+
+#[test]
+#[partial]
+fn stops_unknown_methods() {
+    assert!(reply(b"DELETE / HTTP/1.1\r\nHost: x\r\n\r\n").starts_with(b"HTTP/1.1 501 "));
+}

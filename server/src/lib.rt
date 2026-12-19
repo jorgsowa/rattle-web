@@ -1,0 +1,97 @@
+//! The socket loop. Every decision is made by `kernel::respond`, and nothing here is claimed about the wire.
+
+#![targets("x86_64-linux")]
+
+use http::Limits;
+use kernel::{App, respond};
+use std::io::{self, ErrorKind, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+const CHUNK: usize = 4096;
+/// For a whole connection, so a client that sends or reads slowly can't keep a worker for longer.
+const PATIENCE_SECONDS: u64 = 10;
+/// After a failed `accept`, which may go on failing while descriptors are short.
+const PAUSE_MILLISECONDS: u64 = 50;
+
+/// The time until a deadline, or an error if it has passed.
+#[unconfined]
+fn time_left(deadline: Instant) -> io::Result<Duration> {
+    match deadline.checked_duration_since(Instant::try_now()?) {
+        Some(left) if left > Duration::ZERO => Ok(left),
+        _ => Err(io::Error::from(ErrorKind::TimedOut)),
+    }
+}
+
+#[unconfined]
+fn send(stream: &mut TcpStream, reply: &[u8], deadline: Instant) -> io::Result<()> {
+    let mut rest = reply;
+    while !rest.is_empty() {
+        stream.set_write_timeout(Some(time_left(deadline)?))?;
+        let count = stream.write(rest)?;
+        if count == 0 {
+            return Err(io::Error::from(ErrorKind::WriteZero));
+        }
+        rest = &rest[count..];
+    }
+    Ok(())
+}
+
+/// Reads one request and replies. The caller closes the connection.
+#[unconfined]
+fn converse<A: App>(app: &A, limits: &Limits, stream: &mut TcpStream) -> io::Result<()> {
+    let Some(deadline) = Instant::try_now()?.checked_add(Duration::from_secs(PATIENCE_SECONDS)) else {
+        return Err(io::Error::from(ErrorKind::TimedOut));
+    };
+    let mut input = Vec::new();
+    let mut chunk = [0; CHUNK];
+    loop {
+        stream.set_read_timeout(Some(time_left(deadline)?))?;
+        let count = stream.read(&mut chunk)?;
+        if count == 0 {
+            return Ok(());
+        }
+        input.extend_from_slice(&chunk[..count]);
+        if let Some(reply) = respond(app, limits, &input) {
+            return send(stream, &reply, deadline);
+        }
+    }
+}
+
+#[unconfined]
+fn work<A: App>(app: &A, limits: &Limits, listener: &TcpListener) {
+    loop {
+        match listener.accept() {
+            // A failed connection concerns only its client.
+            Ok((mut stream, _)) => {
+                let _ = converse(app, limits, &mut stream);
+            }
+            Err(_) => {
+                let _ = thread::try_sleep(Duration::from_millis(PAUSE_MILLISECONDS));
+            }
+        }
+    }
+}
+
+/// Serves forever, with a fixed number of threads that each take one connection at a time.
+#[unconfined]
+pub fn serve<A: App + Send + Sync + Drop + 'static>(
+    app: A,
+    limits: Limits,
+    address: &str,
+    workers: usize,
+) -> io::Result<()> {
+    let listener = Arc::new(TcpListener::bind(address)?);
+    let shared = Arc::new((app, limits));
+    let mut threads = Vec::new();
+    for _ in 0..workers {
+        let (listener, shared) = (listener.clone(), shared.clone());
+        threads.push(thread::spawn(move || work(&shared.0, &shared.1, &listener)));
+    }
+    for running in threads {
+        let _ = running.join();
+    }
+    Ok(())
+}

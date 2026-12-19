@@ -1,0 +1,51 @@
+//! Reading one field of a URL-encoded form.
+
+#[total]
+fn hex(b: u8) -> Option<u8>
+    ensures { elim result [ None ↦ Unit | Some it ↦ it < 16 ] }
+{
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Decodes `+` and `%XX`. A malformed escape stays as it is, since the view escapes every byte.
+#[total]
+fn decode(text: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < text.len() {
+        let b = text[i];
+        if b == b'%' && text.len() - i > 2 {
+            if let (Some(high), Some(low)) = (hex(text[i + 1]), hex(text[i + 2])) {
+                out.push(high * 16 + low);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(if b == b'+' { b' ' } else { b });
+        i += 1;
+    }
+    out
+}
+
+/// The first value of a field, or nothing if it is missing.
+#[total]
+pub fn field(body: &[u8], name: &[u8]) -> Vec<u8> {
+    let mut start = 0;
+    while start < body.len() {
+        let mut end = start;
+        while end < body.len() && body[end] != b'&' {
+            end += 1;
+        }
+        let pair = &body[start..end];
+        if pair.len() > name.len() && pair[name.len()] == b'=' && http::same(&pair[..name.len()], name) {
+            return decode(&pair[name.len() + 1..]);
+        }
+        start = end + 1;
+    }
+    Vec::new()
+}

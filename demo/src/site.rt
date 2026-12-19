@@ -1,0 +1,87 @@
+//! The demo's routes, middleware, guard and handlers.
+
+use crate::{form, pages};
+use http::{Kind, Request, Response, Status, look_up, same, same_secret};
+use kernel::{App, Flow};
+use router::{Access, Route, Segment, Table};
+
+#[derive(Drop)]
+pub struct Site {
+    table: Table,
+    /// The whole value of an administrator's Authorization header.
+    credential: Vec<u8>,
+    ghost has_routes: { table ≡ specs.routes },
+}
+
+#[total]
+fn word(text: &[u8]) -> Segment
+    ensures { result ≡ specs.word text.now }
+{
+    Segment::Literal(text.to_vec())
+}
+
+impl Site {
+    /// Returns nothing if two routes are ambiguous.
+    #[total]
+    pub fn new(token: &[u8]) -> Option<Site> {
+        let mut routes = Vec::new();
+        routes.push(Route::new(b"GET", vec![word(b"")], Access::Public)?);
+        routes.push(Route::new(b"GET", vec![word(b"posts"), Segment::Param(b"id".to_vec())], Access::Public)?);
+        routes.push(Route::new(b"GET", vec![word(b"contact")], Access::Public)?);
+        routes.push(Route::new(b"POST", vec![word(b"contact")], Access::Public)?);
+        routes.push(Route::new(b"GET", vec![word(b"admin")], Access::Guarded(0))?);
+        match Table::new(routes) {
+            Ok(table) => {
+                let mut credential = b"Bearer ".to_vec();
+                credential.extend_from_slice(token);
+                Some(Site { table, credential })
+            }
+            Err(_) => None,
+        }
+    }
+}
+
+impl App for Site {
+    ghost app = { λ it. specs.app it.credential };
+    ghost Answers = { λ _ _ _ _ response. specs.IsPage response };
+
+    #[total]
+    fn table(&self) -> &Table {
+        &self.table
+    }
+
+    #[total]
+    fn middleware_count(&self) -> usize {
+        1
+    }
+
+    /// Stops every method but GET and POST.
+    #[total]
+    fn middleware(&self, _number: usize, request: Request) -> Flow {
+        if same(&request.method, b"GET") || same(&request.method, b"POST") {
+            Flow::GoesOn(request)
+        } else {
+            Flow::Stops(Response::new(Status::NotImplemented, Kind::Text, b"Not implemented\n".to_vec()))
+        }
+    }
+
+    #[total]
+    fn accepts(&self, guard: usize, request: &Request) -> bool {
+        if guard != 0 {
+            return false;
+        }
+        let (count, value) = look_up(&request.headers, b"authorization");
+        count == 1 && same_secret(value, &self.credential)
+    }
+
+    #[total]
+    fn answer(&self, route: usize, request: &Request, values: &[Vec<u8>]) -> Response {
+        match route {
+            0 => pages::home(),
+            1 => pages::post(if values.is_empty() { b"" } else { &values[0] }),
+            2 => pages::contact(),
+            3 => pages::received(&form::field(&request.body, b"message")),
+            _ => pages::admin(&self.credential, request),
+        }
+    }
+}

@@ -1,0 +1,57 @@
+-- What the demo declares, and what it promises of its pages.
+from Prim.Native.Nat use ℕ
+from Rattle.html.specs.View use IsView, document_bytes
+from Rattle.http.specs.Parse use same, values_of
+from Rattle.http.specs.Serialize use Response
+from Rattle.http.types use Html, NotImplemented, Success, request-Request as Request
+from Rattle.kernel.specs.Chain use Flow, goes_on, stops
+from Rattle.kernel.specs.Handling use App, plain
+from Rattle.router.specs.Table use Route
+from Rattle.router.types use Guarded, Literal, Param, Public, pattern-Segment as Segment
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+from text.TextBytes use bytes
+
+-- A part of a path that has to be the same.
+abbrev pub word : List ℕ → Segment
+word text = Literal text
+
+-- Only the last route is guarded.
+abbrev pub routes : List Route
+routes =
+    [ record { method = bytes "GET"; pattern = [ Literal [] ]; access = Public },
+      record { method = bytes "GET"; pattern = [ Literal (bytes "posts"), Param (bytes "id") ]; access = Public },
+      record { method = bytes "GET"; pattern = [ Literal (bytes "contact") ]; access = Public },
+      record { method = bytes "POST"; pattern = [ Literal (bytes "contact") ]; access = Public },
+      record { method = bytes "GET"; pattern = [ Literal (bytes "admin") ]; access = Guarded 0 } ]
+
+-- There is exactly one Authorization, and it is the site's credential.
+abbrev pub is_credential : (credential : List ℕ) → List (List ℕ) → Bool
+is_credential credential [ value ] = same value credential
+is_credential _ _ = false
+
+abbrev pub is_admin : (credential : List ℕ) → Request → Bool
+is_admin credential request = is_credential credential (values_of (bytes "authorization") request.headers)
+
+-- Guard 0 asks for the credential, and no other guard accepts anything.
+abbrev pub accepts : (credential : List ℕ) → (guard : ℕ) → Request → Bool
+accepts credential guard request = cond (eqb guard 0) (is_admin credential request) false
+
+-- The one middleware stops every method but GET and POST.
+abbrev pub only_known_methods : Request → Flow {Request = Request} {Response = Response}
+only_known_methods request =
+    cond (same request.method (bytes "GET") || same request.method (bytes "POST"))
+      (goes_on request)
+      (stops (plain NotImplemented (bytes "Not implemented\n")))
+
+abbrev pub app : (credential : List ℕ) → App
+app credential = record {
+  routes = routes; middleware_count = 1; middleware = λ _ request. only_known_methods request; accepts = accepts credential }
+
+-- A handler sends only whole pages that the view builder made.
+abbrev pub IsPage : Response → Type 0
+IsPage response =
+    (response.status ≡ Success) × (response.kind ≡ Html)
+    × (title : List ℕ) × (inside : List ℕ) × IsView inside × (response.body ≡ document_bytes title inside)

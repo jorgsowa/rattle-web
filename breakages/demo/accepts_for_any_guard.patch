@@ -1,0 +1,13 @@
+Refused at: site-impl-App-for-Site-accepts
+--- a/demo/src/site.rt
++++ b/demo/src/site.rt
+@@ -67,9 +67,6 @@
+ 
+     #[total]
+     fn accepts(&self, guard: usize, request: &Request) -> bool {
+-        if guard != 0 {
+-            return false;
+-        }
+         let (count, value) = look_up(&request.headers, b"authorization");
+         count == 1 && same_secret(value, &self.credential)
+     }

@@ -1,0 +1,19 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌+◌, ◌-◌, ◌≤◌
+use Rattle.demo.crate.given {𝓁} as goal
+from native.List use length
+
+abbrev pub form-decode : goal.form-decode-given {0}
+form-decode = record {
+  loop-i = λ now. now.i ≤ length now.text.now;
+  loop-i-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub form-field : goal.form-field-given {0}
+form-field = record {
+  loop-start = λ now. now.start ≤ length now.body.now + 1;
+  loop-start-measure = λ now. length now.body + 1 - now.start;
+  loop-end = λ now. (now.start ≤ now.end) × (now.end ≤ length now.body.now);
+  loop-end-measure = λ now. length now.body - now.end;
+}

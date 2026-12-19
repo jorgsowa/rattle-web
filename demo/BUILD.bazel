@@ -1,0 +1,21 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_test")
+
+package(default_visibility = ["//visibility:public"])
+
+rattle_binary(
+    name = "demo",
+    deps = [
+        "//html",
+        "//http",
+        "//kernel",
+        "//router",
+        "//server",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "demo_test",
+    size = "small",
+    crate = ":demo",
+)

@@ -1,0 +1,10 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Answers {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.demo.crate.needs {𝓁} as goal
+from std.Path use refl
+
+pub pages-page-returns : goal.pages-page-returns-goal
+pages-page-returns known =
+    rw known.new.ensures.value
+      (refl, refl, known.args.title.now, known.args.inside.now,
+        known.document.ensures.is_view, known.document.ensures.value)

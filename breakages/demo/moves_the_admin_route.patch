@@ -1,0 +1,13 @@
+Refused at: goal invariant_of-result, line 37 : site-Site-invariant-as-written
+--- a/demo/src/site.rt
++++ b/demo/src/site.rt
+@@ -28,8 +28,8 @@
+         routes.push(Route::new(b"GET", vec![word(b"")], Access::Public)?);
+         routes.push(Route::new(b"GET", vec![word(b"posts"), Segment::Param(b"id".to_vec())], Access::Public)?);
+         routes.push(Route::new(b"GET", vec![word(b"contact")], Access::Public)?);
+-        routes.push(Route::new(b"POST", vec![word(b"contact")], Access::Public)?);
+         routes.push(Route::new(b"GET", vec![word(b"admin")], Access::Guarded(0))?);
++        routes.push(Route::new(b"POST", vec![word(b"contact")], Access::Public)?);
+         match Table::new(routes) {
+             Ok(table) => {
+                 let mut credential = b"Bearer ".to_vec();

@@ -1,0 +1,13 @@
+Refused at: pages-post
+--- a/demo/src/pages.rt
++++ b/demo/src/pages.rt
+@@ -33,8 +33,7 @@
+ {
+     let mut view = View::new();
+     line(&mut view, Tag::H1, b"Post");
+-    line(&mut view, Tag::P, id);
+-    page(b"Post", &view)
++    Response::new(Status::Success, Kind::Html, id.to_vec())
+ }
+ 
+ #[total]

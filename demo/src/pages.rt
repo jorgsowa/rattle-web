@@ -1,0 +1,86 @@
+//! The site's pages.
+
+use html::{AttributeName, Attributes, Tag, View, VoidTag, document};
+use http::{Kind, Request, Response, Status};
+
+#[total]
+fn line(view: &mut View, tag: Tag, text: &[u8]) {
+    let mut inside = View::new();
+    inside.text(text);
+    view.element(tag, &Attributes::new(), &inside);
+}
+
+#[total]
+fn page(title: &[u8], inside: &View) -> Response
+    ensures { specs.IsPage result }
+{
+    Response::new(Status::Success, Kind::Html, document(title, inside))
+}
+
+#[total]
+pub fn home() -> Response
+    ensures { specs.IsPage result }
+{
+    let mut view = View::new();
+    line(&mut view, Tag::H1, b"Rattle web");
+    line(&mut view, Tag::P, b"Try /posts/1, /contact and /admin.");
+    page(b"Home", &view)
+}
+
+#[total]
+pub fn post(id: &[u8]) -> Response
+    ensures { specs.IsPage result }
+{
+    let mut view = View::new();
+    line(&mut view, Tag::H1, b"Post");
+    line(&mut view, Tag::P, id);
+    page(b"Post", &view)
+}
+
+#[total]
+pub fn contact() -> Response
+    ensures { specs.IsPage result }
+{
+    let mut label = Attributes::new();
+    label.set(AttributeName::For, b"message");
+    let mut input = Attributes::new();
+    input.set(AttributeName::Id, b"message");
+    input.set(AttributeName::Name, b"message");
+    input.set(AttributeName::InputType, b"text");
+    let mut form = Attributes::new();
+    form.set(AttributeName::Method, b"post");
+
+    let mut label_text = View::new();
+    label_text.text(b"Message");
+    let mut fields = View::new();
+    fields.element(Tag::Label, &label, &label_text);
+    fields.void(VoidTag::Input, &input);
+    line(&mut fields, Tag::Button, b"Send");
+
+    let mut view = View::new();
+    line(&mut view, Tag::H1, b"Contact");
+    view.element(Tag::Form, &form, &fields);
+    page(b"Contact", &view)
+}
+
+#[total]
+pub fn received(message: &[u8]) -> Response
+    ensures { specs.IsPage result }
+{
+    let mut view = View::new();
+    line(&mut view, Tag::H1, b"You wrote");
+    line(&mut view, Tag::P, message);
+    page(b"Received", &view)
+}
+
+/// Asks for proof that the credential was checked, so no public route can lead here.
+#[total]
+pub fn admin(_credential: &[u8], _request: &Request) -> Response
+    requires { specs.is_admin _credential.now _request.now ≡ true }
+    ensures { specs.IsPage result }
+{
+    let mut view = View::new();
+    line(&mut view, Tag::H1, b"Admin");
+    line(&mut view, Tag::P, b"The guard accepted this request.");
+    page(b"Admin", &view)
+}
