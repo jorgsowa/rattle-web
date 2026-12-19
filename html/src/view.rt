@@ -97,7 +97,8 @@ impl View {
 
 /// A whole page. It declares its own charset, which no view can change.
 pub fn document(title: &[u8], inside: &View) -> Vec<u8>
-    ensures { result ≡ specs.document_bytes title.now inside.now }
+    ensures value { result ≡ specs.document_bytes title.now inside.now }
+    ensures is_view { specs.IsView inside.now }
 {
     let mut out = Vec::new();
     append(&mut out, b"<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>");
