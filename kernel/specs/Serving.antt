@@ -1,0 +1,46 @@
+-- What a connection's bytes are answered with.
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.http.specs.Parse use input_limit, parse
+from Rattle.http.specs.Serialize use Response, serialize
+from Rattle.http.types use
+    BadHeader, BadHost, BadLength, BadLineEnd, BadRequest, BadRequestLine, BadVersion,
+    BodyTooLong, Complete, ContentTooLarge, HeadersTooLarge, Incomplete, LineTooLong,
+    NotImplemented, Rejected, RepeatedLength, TooManyHeaders, TransferEncoding,
+    VersionNotSupported, request-Limits as Limits, request-Outcome as Outcome,
+    request-Reason as Reason, response-Status as Status
+from Rattle.kernel.specs.Handling use App, IsAnswer, Promise, plain
+from native.List use length
+from std.List use List
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+from text.TextBytes use bytes
+
+abbrev pub refusal_status : Reason → Status
+refusal_status BadLineEnd = BadRequest
+refusal_status LineTooLong = HeadersTooLarge
+refusal_status BadRequestLine = BadRequest
+refusal_status BadVersion = VersionNotSupported
+refusal_status BadHeader = BadRequest
+refusal_status TooManyHeaders = HeadersTooLarge
+refusal_status TransferEncoding = NotImplemented
+refusal_status BadHost = BadRequest
+refusal_status BadLength = BadRequest
+refusal_status RepeatedLength = BadRequest
+refusal_status BodyTooLong = ContentTooLarge
+
+abbrev pub refusal : Reason → Response
+refusal reason = plain (refusal_status reason) (bytes "Refused\n")
+
+-- An incomplete request has no reply yet, a refused one never reaches the application, and a whole one is answered by it.
+abbrev pub IsReplyTo : App → Promise → Outcome → Option (List ℕ) → Type 0
+IsReplyTo _ _ Incomplete reply = reply ≡ none
+IsReplyTo _ _ (Rejected reason) reply = reply ≡ some (serialize (refusal reason))
+IsReplyTo app Answers (Complete request _) reply =
+    (response : Response) × IsAnswer app Answers request response × (reply ≡ some (serialize response))
+
+abbrev pub IsReply : App → Promise → Limits → (input : List ℕ) → Option (List ℕ) → Type 0
+IsReply app Answers limits input reply = IsReplyTo app Answers (parse limits input) reply
+
+-- A connection without a reply has sent less than the limit.
+abbrev pub IsBounded : Limits → (input : List ℕ) → Option (List ℕ) → Type 0
+IsBounded limits input reply = reply ≡ none → length input < input_limit limits

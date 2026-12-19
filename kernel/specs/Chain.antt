@@ -1,0 +1,15 @@
+-- Middleware: each may change the request for those after it, or stop the chain with a response.
+from std.List use List, [], ◌∷◌
+
+mod _ {Request Response : Type 0} where
+  pub data Flow : Type 0 where
+    goes_on : Request → Flow
+    stops : Response → Flow
+
+  -- `step` says what one middleware does. They run in the list's order, and none runs after one that stops.
+  abbrev pub run_chain : {M : Type 0} → (step : M → Request → Flow) → List M → Request → Flow
+  run_chain step [] request = goes_on request
+  run_chain step (first ∷ rest) request =
+      elim (step first request) [
+      | goes_on next ↦ run_chain step rest next
+      | stops response ↦ stops response ]

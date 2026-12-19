@@ -1,0 +1,71 @@
+//! From a request to its response.
+
+use crate::app::{App, Flow};
+use http::{Kind, Request, Response, Status};
+use router::{Access, Outcome};
+
+/// The target without its query.
+fn path_of(target: &[u8]) -> &[u8]
+    ensures { result.now ≡ specs.path_of target.now }
+{
+    let mut end = 0;
+    while end < target.len() && target[end] != b'?' {
+        end += 1;
+    }
+    &target[..end]
+}
+
+pub fn plain(status: Status, body: &[u8]) -> Response
+    ensures { result ≡ specs.plain status body.now }
+{
+    Response::new(status, Kind::Text, body.to_vec())
+}
+
+fn run_chain<A: App>(app: &A, request: Request) -> Flow
+    ensures {
+        specs.flow_of result
+        ≡ specs.run_chain (A-App.app app.now).middleware (specs.counted 0 (A-App.app app.now).middleware_count) request
+    }
+{
+    let mut request = request;
+    let count = app.middleware_count();
+    'chain: for number in 0..count {
+        match app.middleware(number, request) {
+            Flow::GoesOn(next) => request = next,
+            Flow::Stops(response) => return Flow::Stops(response),
+        }
+    }
+    Flow::GoesOn(request)
+}
+
+/// Whether a route's handler may run.
+fn allows<A: App>(app: &A, route: usize, request: &Request) -> bool
+    ensures { result ≡ specs.allows (A-App.app app.now) route request.now }
+{
+    match app.table().access(route) {
+        None => false,
+        Some(Access::Public) => true,
+        Some(Access::Guarded(guard)) => app.accepts(guard, request),
+    }
+}
+
+/// Answers one request.
+pub fn handle<A: App>(app: &A, request: Request) -> Response
+    ensures { specs.IsAnswer (A-App.app app.now) (A-App.Answers app.now) request result }
+{
+    let request = match run_chain(app, request) {
+        Flow::GoesOn(request) => request,
+        Flow::Stops(response) => return response,
+    };
+    match app.table().dispatch(&request.method, path_of(&request.target)) {
+        Outcome::NotFound => plain(Status::NotFound, b"Not found\n"),
+        Outcome::MethodNotAllowed => plain(Status::MethodNotAllowed, b"Method not allowed\n"),
+        Outcome::Found(route, values) => {
+            if allows(app, route, &request) {
+                app.answer(route, &request, &values)
+            } else {
+                plain(Status::Forbidden, b"Forbidden\n")
+            }
+        }
+    }
+}

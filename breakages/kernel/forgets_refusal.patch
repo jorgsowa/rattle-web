@@ -1,0 +1,12 @@
+Refused at: respond-respond
+--- a/kernel/src/respond.rt
++++ b/kernel/src/respond.rt
+@@ -30,7 +30,7 @@
+ {
+     match parse(input, limits) {
+         Outcome::Incomplete => None,
+-        Outcome::Rejected(reason) => Some(refusal(reason).serialize()),
++        Outcome::Rejected(_) => None,
+         Outcome::Complete(request, _) => Some(handle(app, request).serialize()),
+     }
+ }

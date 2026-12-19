@@ -1,0 +1,36 @@
+//! What an application declares.
+
+use http::{Request, Response};
+use router::Table;
+
+#[derive(Drop)]
+pub enum Flow {
+    GoesOn(Request),
+    Stops(Response),
+}
+
+/// The ghost members say what each method does, and `handle` is proved for any choice of them.
+pub trait App {
+    ghost app: { Self → specs.App };
+    ghost Answers: { Self → specs.Promise };
+
+    fn table(&self) -> &Table
+        ensures { result.now ≡ (app self.now).routes };
+
+    fn middleware_count(&self) -> usize
+        ensures { result ≡ (app self.now).middleware_count };
+
+    /// Runs one middleware.
+    fn middleware(&self, number: usize, request: Request) -> Flow
+        requires { number < (app self.now).middleware_count }
+        ensures { specs.flow_of result ≡ (app self.now).middleware number request };
+
+    /// The guard of this number, which routes name by `Access::Guarded`.
+    fn accepts(&self, guard: usize, request: &Request) -> bool
+        ensures { result ≡ (app self.now).accepts guard request.now };
+
+    /// The route's handler, which may be called only if the route is public or its guard has accepted the request.
+    fn answer(&self, route: usize, request: &Request, values: &[Vec<u8>]) -> Response
+        requires { specs.allows (app self.now) route request.now ≡ true }
+        ensures { Answers self.now route request.now values.now result };
+}

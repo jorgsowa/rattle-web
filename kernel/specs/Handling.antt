@@ -1,0 +1,78 @@
+-- What an application's answer to a request is.
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.http.specs.Serialize use Response
+from Rattle.http.types use
+    Forbidden, MethodNotAllowed as NotAllowed, NotFound as Missing, Text, request-Request as Request,
+    response-Status
+from Rattle.kernel.specs.Chain use Flow, goes_on, run_chain, stops
+from Rattle.kernel.types use GoesOn, Stops, app-Flow
+from Rattle.router.specs.Table use IsRight, Route, access_at
+from Rattle.router.types use
+    Found, Guarded, MethodNotAllowed, NotFound, Public, table-Access as Access,
+    table-Outcome as Outcome
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+from text.TextBytes use bytes
+
+-- What a middleware's result means.
+abbrev pub flow_of : app-Flow → Flow {Request = Request} {Response = Response}
+flow_of (GoesOn request) = goes_on request
+flow_of (Stops response) = stops response
+
+-- What an application consists of. Middleware, routes and guards go by their numbers.
+pub record App : Type 0 where
+  pub routes : List Route
+  pub middleware_count : ℕ
+  pub middleware : ℕ → Request → Flow {Request = Request} {Response = Response}
+  pub accepts : (guard : ℕ) → Request → Bool
+
+-- What an application promises of each handler's response.
+abbrev pub Promise : Type 1
+Promise = (route : ℕ) → Request → (values : List (List ℕ)) → Response → Type 0
+
+-- A route that is neither public nor accepted by its own guard is closed, and so is one that isn't there.
+abbrev pub allowed_by : (accepts : (guard : ℕ) → Request → Bool) → Option Access → Request → Bool
+allowed_by _ none _ = false
+allowed_by _ (some Public) _ = true
+allowed_by accepts (some (Guarded guard)) request = accepts guard request
+
+abbrev pub allows : App → (route : ℕ) → Request → Bool
+allows app route request = allowed_by app.accepts (access_at app.routes route) request
+
+-- As many numbers as `left`, counting up from `first`.
+abbrev pub counted : (first left : ℕ) → List ℕ
+counted _ zero = []
+counted first (suc left) = first ∷ counted (suc first) left
+
+-- The target without its query.
+abbrev pub path_of : List ℕ → List ℕ
+path_of [] = []
+path_of (b ∷ rest) = cond (eqb b 63) [] (b ∷ path_of rest)
+
+abbrev pub plain : response-Status → List ℕ → Response
+plain status body = record { status = status; kind = Text; headers = []; body = body }
+
+-- A handler answers only if its route allows the request.
+abbrev pub IsGuarded : Promise → (allowed : Bool) (route : ℕ) → Request → List (List ℕ) → Response → Type 0
+IsGuarded Answers true route request values response = Answers route request values response
+IsGuarded _ false _ _ _ response = response ≡ plain Forbidden (bytes "Forbidden\n")
+
+abbrev pub IsAnswerTo : App → Promise → Request → Outcome → Response → Type 0
+IsAnswerTo _ _ _ NotFound response = response ≡ plain Missing (bytes "Not found\n")
+IsAnswerTo _ _ _ MethodNotAllowed response = response ≡ plain NotAllowed (bytes "Method not allowed\n")
+IsAnswerTo app Answers request (Found route values) response =
+    IsGuarded Answers (allows app route request) route request values response
+
+abbrev pub IsAnswerAfter : App → Promise → Flow {Request = Request} {Response = Response} → Response → Type 0
+IsAnswerAfter _ _ (stops early) response = response ≡ early
+IsAnswerAfter app Answers (goes_on request) response =
+    (outcome : Outcome)
+    × IsRight app.routes request.method (path_of request.target) outcome
+    × IsAnswerTo app Answers request outcome response
+
+abbrev pub IsAnswer : App → Promise → Request → Response → Type 0
+IsAnswer app Answers request response =
+    IsAnswerAfter app Answers (run_chain app.middleware (counted 0 app.middleware_count) request) response

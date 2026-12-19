@@ -1,0 +1,36 @@
+-- The application of this crate's tests. Each of its three middlewares adds its number to the
+-- target, and the second then stops a request whose method is STOP.
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.http.specs.Parse use is_empty, same
+from Rattle.http.specs.Serialize use Response
+from Rattle.http.types use Success, request-Request as Request
+from Rattle.kernel.specs.Chain use Flow, goes_on, stops
+from Rattle.kernel.specs.Handling use App, Promise, plain
+from Rattle.router.specs.Table use Route
+from native.Bool use eqb
+from std.Bool use Bool, cond, not, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+from text.TextBytes use bytes
+
+abbrev pub marked : (number : ℕ) → Request → Request
+marked number request =
+    record {
+      method = request.method; target = request.target ++ [ 48 + number ];
+      headers = request.headers; body = request.body }
+
+abbrev pub traced_step : (number : ℕ) → Request → Flow {Request = Request} {Response = Response}
+traced_step number request =
+    cond (eqb number 1 && same request.method (bytes "STOP"))
+      (stops (plain Success (request.target ++ [ 48 + number ])))
+      (goes_on (marked number request))
+
+-- Every guard accepts a request that has a body.
+abbrev pub traced : List Route → App
+traced routes = record {
+  routes = routes; middleware_count = 3; middleware = traced_step;
+  accepts = λ _ request. not (is_empty request.body) }
+
+-- Every handler sends back the target that reaches it.
+abbrev pub traced_answers : Promise
+traced_answers _ request _ response = response ≡ plain Success request.target

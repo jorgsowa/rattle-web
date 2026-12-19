@@ -1,0 +1,36 @@
+//! From the bytes that a connection has sent so far to the bytes of the reply.
+
+use crate::app::App;
+use crate::handle::{handle, plain};
+use http::{Limits, Outcome, Reason, Response, Status, parse};
+
+fn refusal(reason: Reason) -> Response
+    ensures { result ≡ specs.refusal reason }
+{
+    let status = match reason {
+        Reason::BadLineEnd => Status::BadRequest,
+        Reason::LineTooLong => Status::HeadersTooLarge,
+        Reason::BadRequestLine => Status::BadRequest,
+        Reason::BadVersion => Status::VersionNotSupported,
+        Reason::BadHeader => Status::BadRequest,
+        Reason::TooManyHeaders => Status::HeadersTooLarge,
+        Reason::TransferEncoding => Status::NotImplemented,
+        Reason::BadHost => Status::BadRequest,
+        Reason::BadLength => Status::BadRequest,
+        Reason::RepeatedLength => Status::BadRequest,
+        Reason::BodyTooLong => Status::ContentTooLarge,
+    };
+    plain(status, b"Refused\n")
+}
+
+/// The reply, or `None` if the request isn't complete yet.
+pub fn respond<A: App>(app: &A, limits: &Limits, input: &[u8]) -> Option<Vec<u8>>
+    ensures reply { specs.IsReply (A-App.app app.now) (A-App.Answers app.now) limits.now input.now result }
+    ensures bounded { specs.IsBounded limits.now input.now result }
+{
+    match parse(input, limits) {
+        Outcome::Incomplete => None,
+        Outcome::Rejected(reason) => Some(refusal(reason).serialize()),
+        Outcome::Complete(request, _) => Some(handle(app, request).serialize()),
+    }
+}

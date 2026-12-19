@@ -1,0 +1,12 @@
+Refused at: handle-allows
+--- a/kernel/src/handle.rt
++++ b/kernel/src/handle.rt
+@@ -43,7 +43,7 @@
+     ensures { result ≡ specs.allows (A-App.app app.now) route request.now }
+ {
+     match app.table().access(route) {
+-        None => false,
++        None => true,
+         Some(Access::Public) => true,
+         Some(Access::Guarded(guard)) => app.accepts(guard, request),
+     }

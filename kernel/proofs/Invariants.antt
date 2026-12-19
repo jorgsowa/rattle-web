@@ -1,0 +1,30 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌-◌, ◌≤◌
+from Rattle.http.contracts use response-Response-read-Hidden
+use Rattle.kernel.crate.given {𝓁} as goal
+from Rattle.kernel.specs.Chain use run_chain
+from Rattle.kernel.specs.Handling use counted, path_of
+from Rattle.router.contracts use table-Table-read-Hidden
+from native.List use drop, length, take
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub handle-path_of : goal.handle-path_of-given {0}
+handle-path_of = record {
+  loop-end = λ now.
+      (now.end ≤ length now.target.now)
+      × (path_of now.target.now ≡ take now.end now.target.now ++ path_of (drop now.end now.target.now));
+  loop-end-measure = λ now. length now.target - now.end;
+}
+
+abbrev pub handle-run_chain :
+    ⦃response : response-Response-read-Hidden {𝓁}⦄ ⦃table : table-Table-read-Hidden {𝓁}⦄ (generics : _)
+    → goal.handle-run_chain-given {0} generics
+handle-run_chain g = record {
+  chain = λ now.
+      let app = g.A-App.app now.app.now in
+      (now.number ≤ now.count)
+      × (run_chain app.middleware (counted 0 now.count) now.args.request
+        ≡ run_chain app.middleware (counted now.number (now.count - now.number)) now.request);
+}

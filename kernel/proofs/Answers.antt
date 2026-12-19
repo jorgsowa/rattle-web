@@ -1,0 +1,28 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Answers {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌≤◌
+use Rattle.kernel.crate.needs {𝓁} as goal
+from Rattle.kernel.crate.proofs.Chains use path-ends, path-next
+from Rattle.kernel.crate.proofs.Rules use default_tactic
+from native.List use get_elem?, length, take
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use sym, ◌∙◌, ◌≡◌
+
+pub handle-path_of-loop-end-preserved : goal.handle-path_of-loop-end-preserved-goal
+handle-path_of-loop-end-preserved known =
+    let (fits, so_far) = known.loop-end.invariant in
+    rw known.end.is
+      (grind default_tactic,
+        path-next known.args.target.now known.loop-end.end so_far known.element-target.is known.if-target-ne63.is)
+
+pub handle-path_of-returns : goal.handle-path_of-returns-goal
+handle-path_of-returns known =
+    let text = known.args.target.now in
+    let end = known.loop-end.end in
+    let (fits, so_far) = known.loop-end.invariant in
+    let got : known.index.result.now ≡ take end text = grind default_tactic in
+    let stop : (length text ≤ end) ⊎ (get_elem? text end ≡ some 63) = elim known.not-then-end-len.branch [
+      | inl way ↦ inl (grind default_tactic)
+      | inr way ↦ inr (grind_qf only (way.element-target.is, way.if-target-ne63.is)) ] in
+    got ∙ sym (path-ends text end so_far stop)

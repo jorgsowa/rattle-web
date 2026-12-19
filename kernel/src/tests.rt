@@ -1,0 +1,93 @@
+//! Ordinary tests of order, stopping and guards.
+
+use crate::{App, Flow, handle, respond};
+use http::{Kind, Limits, Request, Response, Status, same};
+use router::{Access, Route, Segment, Table};
+
+#[derive(Drop)]
+struct Traced {
+    table: Table,
+}
+
+impl App for Traced {
+    ghost app = { λ it. specs.traced it.table };
+    ghost Answers = { λ _. specs.traced_answers };
+
+    fn table(&self) -> &Table {
+        &self.table
+    }
+
+    fn middleware_count(&self) -> usize {
+        3
+    }
+
+    fn middleware(&self, number: usize, request: Request) -> Flow {
+        let Request { method, mut target, headers, body } = request;
+        target.push(b'0' + number as u8);
+        if number == 1 && same(&method, b"STOP") {
+            return Flow::Stops(Response::new(Status::Success, Kind::Text, target));
+        }
+        Flow::GoesOn(Request { method, target, headers, body })
+    }
+
+    fn accepts(&self, _guard: usize, request: &Request) -> bool {
+        !request.body.is_empty()
+    }
+
+    fn answer(&self, _route: usize, request: &Request, _values: &[Vec<u8>]) -> Response {
+        Response::new(Status::Success, Kind::Text, request.target.clone())
+    }
+}
+
+#[partial]
+fn traced() -> Traced {
+    let any = || vec![Segment::Param(b"any".to_vec())];
+    let guarded = Route::new(b"GET", any(), Access::Guarded(0)).unwrap();
+    let open = Route::new(b"PUT", any(), Access::Public).unwrap();
+    match Table::new(vec![guarded, open]) {
+        Ok(table) => Traced { table },
+        Err(_) => panic!("ambiguous"),
+    }
+}
+
+#[partial]
+fn reply(input: &[u8]) -> Option<Vec<u8>> {
+    respond(&traced(), &Limits { max_line: 100, max_headers: 5, max_body: 5 }, input)
+}
+
+#[partial]
+fn ends_with(text: &[u8], end: &[u8]) -> bool {
+    text.len() >= end.len() && same(&text[text.len() - end.len()..], end)
+}
+
+#[test]
+#[partial]
+fn runs_middleware_in_order() {
+    let all = reply(b"GET /x HTTP/1.1\r\nHost: x\r\nContent-Length: 1\r\n\r\na").unwrap();
+    assert!(ends_with(&all, b"\r\n\r\n/x012"));
+}
+
+#[test]
+#[partial]
+fn a_stop_skips_the_rest() {
+    let early = reply(b"STOP /x HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+    assert!(ends_with(&early, b"\r\n\r\n/x01"));
+}
+
+#[test]
+#[partial]
+fn a_guard_can_refuse() {
+    let refused = reply(b"GET /x HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+    assert!(refused.starts_with(b"HTTP/1.1 403 ") && ends_with(&refused, b"Forbidden\n"));
+    let open = reply(b"PUT /x HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+    assert!(open.starts_with(b"HTTP/1.1 200 "));
+}
+
+#[test]
+#[partial]
+fn refuses_before_the_application() {
+    assert!(reply(b"GET /x HTTP/1.1\r\nHost: x\r\n").is_none());
+    assert!(reply(b"GET /x HTTP/1.1\nHost: x\n\n").unwrap().starts_with(b"HTTP/1.1 400 "));
+    assert!(reply(b"POST /x/y HTTP/1.1\r\nHost: x\r\n\r\n").unwrap().starts_with(b"HTTP/1.1 404 "));
+    assert!(reply(b"POST /x HTTP/1.1\r\nHost: x\r\n\r\n").unwrap().starts_with(b"HTTP/1.1 405 "));
+}

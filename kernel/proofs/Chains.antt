@@ -1,0 +1,67 @@
+-- What `specs/Chain.antt` says of order and of stopping, and one turn of each of this crate's loops.
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
+from Rattle.kernel.specs.Chain use Flow, goes_on, run_chain, stops
+from Rattle.kernel.specs.Handling use counted, path_of
+from native.List use drop, drop_of_length-le, get_elem?, length, take
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+mod _ {Request Response M : Type 0} (step : M → Request → Flow {Request = Request} {Response = Response}) where
+  -- What the rest of a chain does with the first part's result.
+  abbrev and_then : List M → Flow {Request = Request} {Response = Response} → Flow {Request = Request} {Response = Response}
+  and_then rest (goes_on next) = run_chain step rest next
+  and_then _ (stops response) = stops response
+
+  -- The first part runs before the rest, which sees its request, and runs only if the first part goes on.
+  pub chain-append : (first rest : List M) (request : Request)
+      → run_chain step (first ++ rest) request ≡ and_then rest (run_chain step first request)
+  chain-append [] rest request = refl
+  chain-append (one ∷ first) rest request = go (chain-append first rest) (step one request)
+    where
+      go : ((next : Request) → run_chain step (first ++ rest) next ≡ and_then rest (run_chain step first next))
+          → (it : Flow {Request = Request} {Response = Response})
+          → elim it [ goes_on next ↦ run_chain step (first ++ rest) next | stops other ↦ stops other ]
+            ≡ and_then rest (elim it [ goes_on next ↦ run_chain step first next | stops other ↦ stops other ])
+      go later (goes_on next) = later next
+      go _ (stops other) = refl
+
+  pub chain-goes_on : {one : M} {request next : Request} (rest : List M)
+      → step one request ≡ goes_on next → run_chain step (one ∷ rest) request ≡ run_chain step rest next
+  chain-goes_on rest is = rw is refl
+
+  pub chain-stops : {one : M} {request : Request} {response : Response} (rest : List M)
+      → step one request ≡ stops response → run_chain step (one ∷ rest) request ≡ stops response
+  chain-stops rest is = rw is refl
+
+pub counted-next : (first count : ℕ) → first < count
+    → counted first (count - first) ≡ first ∷ counted (first + 1) (count - (first + 1))
+counted-next first count less =
+    let more : count - first ≡ suc (count - (first + 1)) = omega in
+    let one : first + 1 ≡ suc first = omega in
+    rw (more, one) refl
+
+pub counted-ends : (first count : ℕ) → count ≤ first → counted first (count - first) ≡ []
+counted-ends first count past =
+    let nothing : count - first ≡ 0 = omega in
+    rw nothing refl
+
+path-on : (b : ℕ) (rest : List ℕ) → b ≢ 63 → path_of (b ∷ rest) ≡ b ∷ path_of rest
+path-on b rest other = grind_qf
+
+mod _ (text : List ℕ) (i : ℕ) (so_far : path_of text ≡ take i text ++ path_of (drop i text)) where
+  pub path-next : {b : ℕ} → get_elem? text i ≡ some b → b ≢ 63
+      → path_of text ≡ take (i + 1) text ++ path_of (drop (i + 1) text)
+  path-next {b} at other =
+      so_far
+      ∙ ap (λ it. take i text ++ it) (ap path_of (drop_next text i at) ∙ path-on b (drop (i + 1) text) other)
+      ∙ sym (ap (λ it. it ++ path_of (drop (i + 1) text)) (take_next text i at)
+        ∙ append_assoc (take i text) [ b ] (path_of (drop (i + 1) text)))
+
+  pub path-ends : (length text ≤ i) ⊎ (get_elem? text i ≡ some 63) → path_of text ≡ take i text
+  path-ends (inl past) =
+      so_far ∙ ap (λ it. take i text ++ path_of it) (drop_of_length-le text past) ∙ append-nil (take i text)
+  path-ends (inr mark) =
+      so_far ∙ ap (λ it. take i text ++ path_of it) (drop_next text i mark) ∙ append-nil (take i text)

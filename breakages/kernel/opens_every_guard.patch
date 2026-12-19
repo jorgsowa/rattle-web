@@ -1,0 +1,11 @@
+Refused at: handle-allows
+--- a/kernel/src/handle.rt
++++ b/kernel/src/handle.rt
+@@ -45,7 +45,7 @@
+     match app.table().access(route) {
+         None => false,
+         Some(Access::Public) => true,
+-        Some(Access::Guarded(guard)) => app.accepts(guard, request),
++        Some(Access::Guarded(_)) => true,
+     }
+ }

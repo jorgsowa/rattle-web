@@ -1,0 +1,16 @@
+Refused at: handle-handle
+--- a/kernel/src/handle.rt
++++ b/kernel/src/handle.rt
+@@ -61,11 +61,7 @@
+         Outcome::NotFound => plain(Status::NotFound, b"Not found\n"),
+         Outcome::MethodNotAllowed => plain(Status::MethodNotAllowed, b"Method not allowed\n"),
+         Outcome::Found(route, values) => {
+-            if allows(app, route, &request) {
+-                app.answer(route, &request, &values)
+-            } else {
+-                plain(Status::Forbidden, b"Forbidden\n")
+-            }
++            app.answer(route, &request, &values)
+         }
+     }
+ }

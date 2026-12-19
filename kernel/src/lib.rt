@@ -1,0 +1,14 @@
+//! Takes a parsed request through the middleware, the router, a guard and a handler.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod app;
+mod handle;
+mod respond;
+#[cfg(test)]
+mod tests;
+
+pub use app::{App, Flow};
+pub use handle::handle;
+pub use respond::respond;
