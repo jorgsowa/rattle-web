@@ -1,0 +1,166 @@
+-- In a table, only one outcome is right, and what each turn of the table's loops shows.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.router.specs.Match use IsPattern, Matches, Overlap
+from Rattle.router.specs.Scan use Clear, ClearOf, Passed, find
+from Rattle.router.specs.Table use HasPath, IsRight, IsTable, Route, Takes, access_at
+from Rattle.router.types use Found, MethodNotAllowed, NotFound, table-Outcome as Outcome
+from Rattle.router.crate.proofs.Matching use find-complete, find-sound, matches-unique
+from native.List use get_elem?, get_elem?-eq-none, length
+from std.Bool use Bool, false, true
+from std.List use List
+from std.Logic use inl, inr, ◌↔◌, ◌≢◌, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+same_route : {routes : List Route} {method path : List ℕ} {i j : ℕ} {one other : List (List ℕ)}
+    → IsTable routes → Takes routes method path i one → Takes routes method path j other → i ≡ j
+same_route {routes} {path} {i} {j} {one} {other} (_, clear) (r, at_i, m, first) (s, at_j, n, second) =
+    let cases : (i < j) ⊎ (j < i) ⊎ (i ≡ j) = omega in
+    elim cases [
+    | inl less ↦ absurd (clear i j (r, s, less, at_i, at_j, m ∙ sym n, (path, one, other, first, second)))
+    | inr (inl more) ↦ absurd (clear j i (s, r, more, at_j, at_i, n ∙ sym m, (path, other, one, second, first)))
+    | inr (inr same) ↦ same ]
+
+pub right-unique : (routes : List Route) (method path : List ℕ) (one other : Outcome)
+    → IsTable routes → IsRight routes method path one → IsRight routes method path other → one ≡ other
+right-unique routes method path (Found i values) (Found j others) good first second =
+    let same : i ≡ j = same_route good first second in
+    let (r, at_i, _, matches) = first in
+    let (s, at_j, _, also) = second in
+    let route : r ≡ s = cc in
+    let also_r : Matches r.pattern others path = subst (λ it. Matches it.pattern others path) (sym route) also in
+    let equal : values ≡ others = matches-unique r.pattern values others path (good.0 i r at_i) matches also_r in
+    cc
+right-unique routes method path (Found i values) MethodNotAllowed _ first second = absurd (second.1 i values first)
+right-unique routes method path (Found i values) NotFound _ (r, at_i, _, matches) second =
+    absurd (second (i, r, at_i, values, matches))
+right-unique routes method path MethodNotAllowed (Found i values) _ first second = absurd (first.1 i values second)
+right-unique routes method path MethodNotAllowed MethodNotAllowed _ _ _ = refl
+right-unique routes method path MethodNotAllowed NotFound _ first second = absurd (second first.0)
+right-unique routes method path NotFound (Found i values) _ first (r, at_i, _, matches) =
+    absurd (first (i, r, at_i, values, matches))
+right-unique routes method path NotFound MethodNotAllowed _ first second = absurd (first second.0)
+right-unique routes method path NotFound NotFound _ _ _ = refl
+
+pub right-iff : (table routes : List Route) (method path : List ℕ) (result : Outcome)
+    → table ≡ routes → IsTable routes → IsRight routes method path result
+    → (outcome : Outcome) → (result ≡ outcome) ↔ IsRight table method path outcome
+right-iff table routes method path result same good right outcome =
+    rw same
+      (λ is. subst (IsRight routes method path) is right,
+        right-unique routes method path result outcome good right)
+
+pub access-found : (table routes : List Route) (i : ℕ) {route : Route}
+    → table ≡ routes → get_elem? routes i ≡ some route → some route.access ≡ access_at table i
+access-found table routes i same at_i = rw (same, at_i) refl
+
+pub access-past : (table routes : List Route) (i : ℕ)
+    → table ≡ routes → length routes ≤ i → none ≡ access_at table i
+access-past table routes i same past = rw (same, get_elem?-eq-none routes past) refl
+
+mod _ {A : Type 0} where
+  inside : (list : List A) (i : ℕ) {x : A} → get_elem? list i ≡ some x → i < length list
+  inside list i is =
+      let cases : (i < length list) ⊎ (length list ≤ i) = omega in
+      elim cases [
+      | inl less ↦ less
+      | inr past ↦ let nothing = get_elem?-eq-none list past in absurd cc ]
+
+  one_item : (list : List A) {i j : ℕ} {x y : A}
+      → j ≡ i → get_elem? list j ≡ some x → get_elem? list i ≡ some y → x ≡ y
+  one_item list same at_j at_i = cc
+
+last_or_before : (j i : ℕ) → j < i + 1 → (j < i) ⊎ (j ≡ i)
+last_or_before j i less = omega
+
+mod _ (routes : List Route) (method path : List ℕ) where
+  pub passed-none : Passed routes method path false 0
+  passed-none = (λ is. absurd cc, λ j route less. absurd omega)
+
+  pub passed-skip : {has_path : Bool} {i : ℕ} {route : Route} → Passed routes method path has_path i
+      → get_elem? routes i ≡ some route → find route.pattern path ≡ none
+      → Passed routes method path has_path (i + 1)
+  passed-skip {i} (has, each) at_i missed =
+      (has, λ j other less at_j. elim (last_or_before j i less) [
+        | inl before ↦ each j other before at_j
+        | inr same ↦
+            inl (subst (λ it. find it.pattern path ≡ none) (sym (one_item routes same at_j at_i)) missed) ])
+
+  pub passed-other : {has_path : Bool} {i : ℕ} {route : Route} {values : List (List ℕ)}
+      → Passed routes method path has_path i
+      → get_elem? routes i ≡ some route → find route.pattern path ≡ some values → route.method ≢ method
+      → Passed routes method path true (i + 1)
+  passed-other {i} {route} {values} (has, each) at_i found differs =
+      (λ _. (i, route, at_i, values, find-sound route.pattern path values found),
+        λ j other less at_j. elim (last_or_before j i less) [
+        | inl before ↦ elim (each j other before at_j) [
+          | inl missed ↦ inl missed
+          | inr (unlike, _) ↦ inr (unlike, refl) ]
+        | inr same ↦
+            inr (subst (λ it. it.method ≢ method) (sym (one_item routes same at_j at_i)) differs, refl) ])
+
+  pub takes : {i : ℕ} {route : Route} {values : List (List ℕ)}
+      → get_elem? routes i ≡ some route → find route.pattern path ≡ some values → route.method ≡ method
+      → IsRight routes method path (Found i values)
+  takes {route} {values} at_i found is = (route, at_i, is, find-sound route.pattern path values found)
+
+  mod _ {i : ℕ} (good : IsTable routes) (past : length routes ≤ i) where
+    pub passed-not_found : Passed routes method path false i → IsRight routes method path NotFound
+    passed-not_found (has, each) (j, route, at_j, values, matches) =
+        let less = inside routes j at_j in
+        elim (each j route omega at_j) [
+        | inl missed ↦
+            let found = find-complete route.pattern values path (good.0 j route at_j) matches in absurd cc
+        | inr (_, is) ↦ absurd cc ]
+
+    pub passed-not_allowed : Passed routes method path true i → IsRight routes method path MethodNotAllowed
+    passed-not_allowed (has, each) =
+        (has refl, λ j values (route, at_j, is, matches).
+          let less = inside routes j at_j in
+          elim (each j route omega at_j) [
+          | inl missed ↦
+              let found = find-complete route.pattern values path (good.0 j route at_j) matches in absurd cc
+          | inr (differs, _) ↦ absurd (differs is) ])
+
+mod _ (routes : List Route) where
+  pub clear-none : Clear routes 0
+  clear-none = (λ j route less. absurd omega, λ i j less. absurd omega)
+
+  pub clear-next : {first second : ℕ} {route : Route}
+      → Clear routes second → get_elem? routes second ≡ some route → IsPattern route.pattern
+      → second ≤ first → ClearOf routes first second → Clear routes (second + 1)
+  clear-next {second} (patterns, clear) at_second good past here =
+      (λ j other less at_j. elim (last_or_before j second less) [
+        | inl before ↦ patterns j other before at_j
+        | inr same ↦
+            subst (λ it. IsPattern it.pattern) (sym (one_item routes same at_j at_second)) good ],
+        λ i j less pair. elim (last_or_before j second less) [
+        | inl before ↦ clear i j before pair
+        | inr same ↦
+            let (one, other, ordered, at_i, at_j, methods, overlap) = pair in
+            here i omega (one, other, omega, at_i, rw (sym same) at_j, methods, overlap) ])
+
+  pub clear_of-none : (second : ℕ) → ClearOf routes 0 second
+  clear_of-none second i less = absurd omega
+
+  pub clear_of-next : {first second : ℕ} {a b : Route}
+      → ClearOf routes first second → get_elem? routes first ≡ some a → get_elem? routes second ≡ some b
+      → (a.method ≡ b.method → Overlap a.pattern b.pattern → ⊥) → ClearOf routes (first + 1) second
+  clear_of-next {first} {a} {b} clear at_first at_second apart i less pair =
+      elim (last_or_before i first less) [
+      | inl before ↦ clear i before pair
+      | inr same ↦
+          let (one, other, _, at_i, at_j, methods, overlap) = pair in
+          let is : one ≡ a = one_item routes same at_i at_first in
+          let also : other ≡ b = one_item routes refl at_j at_second in
+          apart (sym (ap (λ it. it.method) is) ∙ methods ∙ ap (λ it. it.method) also)
+            (subst (λ it. Overlap a.pattern it.pattern) also
+              (subst (λ it. Overlap it.pattern other.pattern) is overlap)) ]
+
+  pub clear-table : {second : ℕ} → Clear routes second → length routes ≤ second → IsTable routes
+  clear-table (patterns, clear) past =
+      (λ j route at_j. let less = inside routes j at_j in patterns j route omega at_j,
+        λ i j pair.
+          let (_, _, _, _, at_j, _, _) = pair in
+          let less = inside routes j at_j in
+          clear i j omega pair)

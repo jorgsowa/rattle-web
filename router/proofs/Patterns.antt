@@ -1,0 +1,13 @@
+-- The router's test of a pattern is right.
+from Rattle.router.specs.Match use IsPattern, has_no_slash, is_pattern
+from Rattle.router.types use Literal, Param, pattern-Segment as Segment
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+pub is_pattern-sound : (pattern : List Segment) → is_pattern pattern ≡ true → IsPattern pattern
+is_pattern-sound [] _ = tt
+is_pattern-sound (Literal word ∷ rest) is =
+    let here : has_no_slash word ≡ true = grind_qf in
+    (here, is_pattern-sound rest grind_qf)
+is_pattern-sound (Param _ ∷ rest) is = is_pattern-sound rest is

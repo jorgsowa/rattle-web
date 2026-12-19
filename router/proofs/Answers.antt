@@ -1,0 +1,260 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Answers {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌+◌, ◌-◌, ◌≤◌
+use Rattle.router.crate.needs {𝓁} as goal
+from Rattle.router.crate.proofs.Matching use overlaps-complete, overlaps-sound, same-equal, same-refl
+from Rattle.router.crate.proofs.Patterns use is_pattern-sound
+from Rattle.router.crate.proofs.Rules use default_tactic
+from Rattle.router.crate.proofs.Steps use
+    at_break, is_nothing, overlaps-next, overlaps-stops, overlaps-unequal, reads_on, reads_past, same-next,
+    same-stops, same-unequal, stops_empty, stops_other, stops_past, stops_unlike, turn_literal, turn_param, wraps
+from Rattle.router.crate.proofs.Tables use
+    access-found, access-past, clear-table, clear_of-next, passed-not_allowed, passed-not_found, passed-other,
+    passed-skip, right-iff, takes
+from Rattle.router.specs.Match use is_pattern
+from Rattle.router.specs.Scan use beyond, find, same, segment
+from Rattle.router.specs.Table use Route
+from Rattle.router.types use Found, Literal, Param
+from native.List use drop, drop-take, get_elem?, length, take
+from std.Bool use true
+from std.List use [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub matching-segment_end-loop-end-preserved : goal.matching-segment_end-loop-end-preserved-goal
+matching-segment_end-loop-end-preserved known =
+    let (ordered, fits, inside, after) = known.loop-end.invariant in
+    let path = known.args.path.now in
+    let at = known.element-path.is in
+    let other = known.if-path-ne47.is in
+    rw known.end.is
+      (grind default_tactic, grind default_tactic,
+        reads_on path known.args.from known.loop-end.end ordered inside at other,
+        reads_past path known.args.from known.loop-end.end ordered after at other)
+
+pub matching-segment_end-returns-clause-inside : goal.matching-segment_end-returns-clause-inside-goal
+matching-segment_end-returns-clause-inside known =
+    let (_, _, inside, _) = known.loop-end.invariant in
+    let path = known.args.path.now in
+    let end = known.loop-end.end in
+    let taken = take (end - known.args.from) (drop known.args.from path) in
+    let stop : (length path ≤ end) ⊎ (get_elem? path end ≡ some 47) = elim known.not-then-end-len.branch [
+      | inl way ↦ inl (grind default_tactic)
+      | inr way ↦ inr (grind_qf only (way.element-path.is, way.if-path-ne47.is)) ] in
+    let (nothing, _) = at_break path end stop in
+    sym (inside ∙ ap (λ it. taken ++ it) nothing ∙ append-nil taken)
+
+pub matching-segment_end-returns-clause-after : goal.matching-segment_end-returns-clause-after-goal
+matching-segment_end-returns-clause-after known =
+    let (_, _, _, after) = known.loop-end.invariant in
+    let path = known.args.path.now in
+    let end = known.loop-end.end in
+    let stop : (length path ≤ end) ⊎ (get_elem? path end ≡ some 47) = elim known.not-then-end-len.branch [
+      | inl way ↦ inl (grind default_tactic)
+      | inr way ↦ inr (grind_qf only (way.element-path.is, way.if-path-ne47.is)) ] in
+    let (_, stays) = at_break path end stop in
+    sym (after ∙ stays)
+
+pub matching-same-returns-then-len-len : goal.matching-same-returns-then-len-len-goal
+matching-same-returns-then-len-len known =
+    same-unequal known.args.one.now known.args.other.now
+      (λ is. known.if-len-len.is (known.len.ensures.value ∙ is ∙ sym known.len-2.ensures.value))
+
+pub matching-same-returns-then-one-other : goal.matching-same-returns-then-one-other-goal
+matching-same-returns-then-one-other known =
+    same-stops known.args.one.now known.args.other.now known.loop-i.i known.loop-i.invariant
+      known.element-one.is known.element-other.is known.if-one-other.is
+
+pub matching-same-loop-i-preserved : goal.matching-same-loop-i-preserved-goal
+matching-same-loop-i-preserved known =
+    rw (wraps known.loop-i.i known.len-3.result _ known.loop-i-test.is known.len-3.range)
+      (same-next known.args.one.now known.args.other.now known.loop-i.i known.loop-i.invariant
+        known.element-one.is known.element-other.is known.if-one-other.is)
+
+pub matching-overlaps-returns-then-len-len : goal.matching-overlaps-returns-then-len-len-goal
+matching-overlaps-returns-then-len-len known =
+    overlaps-unequal known.args.one.now known.args.other.now
+      (λ is. known.if-len-len.is (known.len.ensures.value ∙ is ∙ sym known.len-2.ensures.value))
+
+pub matching-overlaps-returns-then-not-overlap_here : goal.matching-overlaps-returns-then-not-overlap_here-goal
+matching-overlaps-returns-then-not-overlap_here known =
+    overlaps-stops known.args.one.now known.args.other.now known.loop-i.i known.loop-i.invariant
+      known.element-one.is known.element-other.is
+      (sym known.overlap_here.ensures.value ∙ known.if-not-overlap_here.is)
+
+pub matching-overlaps-loop-i-preserved : goal.matching-overlaps-loop-i-preserved-goal
+matching-overlaps-loop-i-preserved known =
+    rw (wraps known.loop-i.i known.len-3.result _ known.loop-i-test.is known.len-3.range)
+      (overlaps-next known.args.one.now known.args.other.now known.loop-i.i known.loop-i.invariant
+        known.element-one.is known.element-other.is
+        (sym known.overlap_here.ensures.value ∙ known.if-not-overlap_here.is))
+
+pub matching-find-returns-then-path-ne47 : goal.matching-find-returns-then-path-ne47-goal
+matching-find-returns-then-path-ne47 known =
+    let steps : known.loop-segment.segment-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new =
+      rw known.in-Some.is at known.next.ensures.value.lower in
+    elim known.after-if-at-len-2.branch [
+    | inl way ↦
+        stops_past known.args.pattern.now known.args.path.now known.loop-segment.found known.loop-segment.at
+      known.loop-segment.segment-iterator known.loop-segment.invariant.1
+          steps (way.if-at-len.is ∙ known.len.ensures.value)
+    | inr way ↦
+        stops_other known.args.pattern.now known.args.path.now known.loop-segment.found known.loop-segment.at
+      known.loop-segment.segment-iterator known.loop-segment.invariant.1
+          steps way.element-path.is way.if-path-ne47.is ]
+
+pub matching-find-returns-then-not-same : goal.matching-find-returns-then-not-same-goal
+matching-find-returns-then-not-same known =
+    let steps : known.loop-segment.segment-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new =
+      rw known.in-Some.is at known.next.ensures.value.lower in
+    let slash : get_elem? known.args.path.now known.loop-segment.at ≡ some 47 =
+      grind_qf only (known.element-path.is, known.if-path-ne47.is) in
+    let taken : segment (drop (known.loop-segment.at + 1) known.args.path.now) ≡ known.index-value.result.now =
+      grind (default_tactic, drop-take) in
+    stops_unlike known.args.pattern.now known.args.path.now known.loop-segment.found known.loop-segment.at
+      known.loop-segment.segment-iterator known.loop-segment.invariant.1
+      (rw known.in-Literal.is at steps) slash
+      (rw taken (grind default_tactic))
+
+pub matching-find-returns-then-is_empty : goal.matching-find-returns-then-is_empty-goal
+matching-find-returns-then-is_empty known =
+    let steps : known.loop-segment.segment-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new =
+      rw known.in-Some.is at known.next.ensures.value.lower in
+    let slash : get_elem? known.args.path.now known.loop-segment.at ≡ some 47 =
+      grind_qf only (known.element-path.is, known.if-path-ne47.is) in
+    let taken : segment (drop (known.loop-segment.at + 1) known.args.path.now) ≡ known.index-value.result.now =
+      grind (default_tactic, drop-take) in
+    stops_empty known.args.pattern.now known.args.path.now known.loop-segment.found known.loop-segment.at
+      known.loop-segment.segment-iterator known.loop-segment.invariant.1
+      (rw known.in-Param.is at steps) slash
+      (taken ∙ is_nothing _ (grind default_tactic))
+
+pub matching-find-loop-segment-preserved : goal.matching-find-loop-segment-preserved-goal
+matching-find-loop-segment-preserved known =
+    let steps : known.loop-segment.segment-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new =
+      rw known.in-Some.is at known.next.ensures.value.lower in
+    let slash : get_elem? known.args.path.now known.loop-segment.at ≡ some 47 =
+      grind_qf only (known.element-path.is, known.if-path-ne47.is) in
+    let taken : segment (drop (known.loop-segment.at + 1) known.args.path.now) ≡ known.index-value.result.now =
+      grind (default_tactic, drop-take) in
+    (known.segment_end-end.ensures.bounds.1,
+      elim known.match-segment.branch [
+      | inl way ↦
+          rw way.found-is
+            (turn_literal known.args.pattern.now known.args.path.now known.loop-segment.found known.loop-segment.at
+      known.loop-segment.segment-iterator known.loop-segment.invariant.1
+              (rw way.in-Literal.is at steps) slash (rw taken (grind default_tactic))
+              known.segment_end-end.ensures.after)
+      | inr way ↦
+          rw (way.found-is, way.push.ensures.value)
+            (turn_param known.args.pattern.now known.args.path.now known.loop-segment.found known.loop-segment.at
+      known.loop-segment.segment-iterator known.loop-segment.invariant.1
+              (rw way.in-Param.is at steps) slash (taken ∙ grind default_tactic)
+              (grind default_tactic) known.segment_end-end.ensures.after) ])
+
+pub table-impl-Route-new-invariant_of-result : goal.table-impl-Route-new-invariant_of-result-goal
+table-impl-Route-new-invariant_of-result known =
+    let is : is_pattern known.args.pattern ≡ true = grind default_tactic in
+    record { is_pattern = is_pattern-sound known.args.pattern is }
+
+pub table-impl-Table-new-returns-then-overlaps : goal.table-impl-Table-new-returns-then-overlaps-goal
+table-impl-Table-new-returns-then-overlaps known =
+    let a = known.fields_of-a in
+    let b = known.fields_of-b in
+    let one : Route = record { method = a.method; pattern = a.pattern; access = a.access } in
+    let other : Route = record { method = b.method; pattern = b.pattern; access = b.access } in
+    let at_one : get_elem? known.args.routes known.inner.first ≡ some one = grind default_tactic in
+    let at_other : get_elem? known.args.routes known.outer.second ≡ some other = grind default_tactic in
+    (one, other, known.inner-test.is, at_one, at_other,
+      same-equal a.method b.method (grind default_tactic),
+      overlaps-sound a.pattern b.pattern known.invariant_of-a.is_pattern known.invariant_of-b.is_pattern
+        (grind default_tactic))
+
+pub table-impl-Table-new-inner-preserved : goal.table-impl-Table-new-inner-preserved-goal
+table-impl-Table-new-inner-preserved known =
+    let a = known.fields_of-a in
+    let b = known.fields_of-b in
+    let one : Route = record { method = a.method; pattern = a.pattern; access = a.access } in
+    let other : Route = record { method = b.method; pattern = b.pattern; access = b.access } in
+    let at_one : get_elem? known.args.routes known.inner.first ≡ some one = grind default_tactic in
+    let at_other : get_elem? known.args.routes known.outer.second ≡ some other = grind default_tactic in
+    rw known.first.is
+      (clear_of-next known.args.routes known.inner.invariant at_one at_other
+        (λ methods overlap. elim known.not-then-same.branch [
+        | inl way ↦
+            let equal : same a.method b.method ≡ true = rw methods (same-refl b.method) in
+            grind (default_tactic, equal)
+        | inr way ↦
+            let meet = overlaps-complete a.pattern b.pattern
+              known.invariant_of-a.is_pattern known.invariant_of-b.is_pattern overlap in
+            grind (default_tactic, meet) ]))
+
+pub table-impl-Table-new-invariant_of-result : goal.table-impl-Table-new-invariant_of-result-goal
+table-impl-Table-new-invariant_of-result known =
+    record { is_table = clear-table known.args.routes known.outer.invariant (grind default_tactic) }
+
+pub table-impl-Table-new-returns : goal.table-impl-Table-new-returns-goal
+table-impl-Table-new-returns known =
+    (refl, clear-table known.args.routes known.outer.invariant (grind default_tactic))
+
+pub table-impl-Table-access-returns : goal.table-impl-Table-access-returns-goal
+table-impl-Table-access-returns known =
+    let routes = known.fields_of-self.routes in
+    elim known.if-route-len.branch [
+    | inl way ↦
+        let it = way.fields_of-value in
+        let route : Route = record { method = it.method; pattern = it.pattern; access = it.access } in
+        let at_route : get_elem? routes known.args.route ≡ some route = grind default_tactic in
+        way.value-is ∙ access-found known.args.self.now routes known.args.route known.fields_of-self.is at_route
+    | inr way ↦
+        way.value-is
+        ∙ access-past known.args.self.now routes known.args.route known.fields_of-self.is (grind default_tactic) ]
+
+pub table-impl-Table-dispatch-returns-then-same : goal.table-impl-Table-dispatch-returns-then-same-goal
+table-impl-Table-dispatch-returns-then-same known =
+    let routes = known.fields_of-self.routes in
+    let it = known.fields_of-route in
+    let route : Route = record { method = it.method; pattern = it.pattern; access = it.access } in
+    let at_route : get_elem? routes known.loop-i.i ≡ some route = grind default_tactic in
+    let found : find route.pattern known.args.path.now ≡ some known.in-Some.field-0 = grind default_tactic in
+    right-iff known.args.self.now routes known.args.method.now known.args.path.now
+      (Found known.loop-i.i known.in-Some.field-0) known.fields_of-self.is known.invariant_of-self.is_table
+      (takes routes known.args.method.now known.args.path.now at_route found
+        (same-equal route.method known.args.method.now (grind default_tactic)))
+
+pub table-impl-Table-dispatch-loop-i-preserved : goal.table-impl-Table-dispatch-loop-i-preserved-goal
+table-impl-Table-dispatch-loop-i-preserved known =
+    let routes = known.fields_of-self.routes in
+    let it = known.fields_of-route in
+    let route : Route = record { method = it.method; pattern = it.pattern; access = it.access } in
+    let at_route : get_elem? routes known.loop-i.i ≡ some route = grind default_tactic in
+    elim known.after-match-find.branch [
+    | inl way ↦
+        let found : find route.pattern known.args.path.now ≡ some way.in-Some.field-0 = grind default_tactic in
+        let differs : route.method ≢ known.args.method.now =
+          λ is.
+            let equal : same route.method known.args.method.now ≡ true = rw is (same-refl known.args.method.now) in
+            grind (default_tactic, equal) in
+        rw (way.has_path-is, known.i.is)
+          (passed-other routes known.args.method.now known.args.path.now known.loop-i.invariant at_route found differs)
+    | inr way ↦
+        rw (way.has_path-is, known.i.is)
+          (passed-skip routes known.args.method.now known.args.path.now known.loop-i.invariant at_route
+            (grind default_tactic)) ]
+
+pub table-impl-Table-dispatch-returns : goal.table-impl-Table-dispatch-returns-goal
+table-impl-Table-dispatch-returns known =
+    let routes = known.fields_of-self.routes in
+    let method = known.args.method.now in
+    let path = known.args.path.now in
+    let good = known.invariant_of-self.is_table in
+    let past : length routes ≤ known.loop-i.i = grind default_tactic in
+    right-iff known.args.self.now routes method path known.if-has_path.value known.fields_of-self.is good
+      (elim known.if-has_path.branch [
+      | inl way ↦
+          rw way.value-is
+            (passed-not_allowed routes method path good past (rw way.if-has_path.is at known.loop-i.invariant))
+      | inr way ↦
+          rw way.value-is
+            (passed-not_found routes method path good past (rw way.if-has_path.is at known.loop-i.invariant)) ])

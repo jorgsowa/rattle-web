@@ -1,0 +1,52 @@
+-- What a route table may hold, and what it answers.
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.router.specs.Match use IsPattern, Matches, Overlap
+from Rattle.router.types use
+    Found, MethodNotAllowed, NotFound, pattern-Segment as Segment, table-Access as Access,
+    table-Outcome as Outcome
+from native.List use get_elem?
+from std.List use List
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+pub record Route : Type 0 where
+  pub method : List ℕ
+  pub pattern : List Segment
+  pub access : Access
+
+-- What a route declares of who may use it. A number that no route has gives nothing.
+abbrev pub access_at : List Route → (i : ℕ) → Option Access
+access_at routes i = elim (get_elem? routes i) [ none ↦ none | some route ↦ some route.access ]
+
+-- Route number `i` takes this request, with these values for its parameters.
+abbrev pub Takes :
+    List Route → (method path : List ℕ) → (i : ℕ) → (values : List (List ℕ)) → Type 0
+Takes routes method path i values =
+    (route : Route) × (get_elem? routes i ≡ some route) × (route.method ≡ method)
+    × Matches route.pattern values path
+
+-- Some route has this path, whatever its method.
+abbrev pub HasPath : List Route → (path : List ℕ) → Type 0
+HasPath routes path =
+    (i : ℕ) × (route : Route) × (get_elem? routes i ≡ some route)
+    × (values : List (List ℕ)) × Matches route.pattern values path
+
+-- When each outcome is the right one. For a table, exactly one is.
+abbrev pub IsRight : List Route → (method path : List ℕ) → Outcome → Type 0
+IsRight routes method path (Found i values) = Takes routes method path i values
+IsRight routes method path MethodNotAllowed =
+    HasPath routes path × ((i : ℕ) (values : List (List ℕ)) → Takes routes method path i values → ⊥)
+IsRight routes method path NotFound = HasPath routes path → ⊥
+
+-- Two routes are ambiguous if some request matches both.
+abbrev pub AreAmbiguous : List Route → (i j : ℕ) → Type 0
+AreAmbiguous routes i j =
+    (one : Route) × (other : Route) × (i < j)
+    × (get_elem? routes i ≡ some one) × (get_elem? routes j ≡ some other)
+    × (one.method ≡ other.method) × Overlap one.pattern other.pattern
+
+abbrev pub ArePatterns : List Route → Type 0
+ArePatterns routes = (i : ℕ) (route : Route) → get_elem? routes i ≡ some route → IsPattern route.pattern
+
+abbrev pub IsTable : List Route → Type 0
+IsTable routes = ArePatterns routes × ((i j : ℕ) → AreAmbiguous routes i j → ⊥)

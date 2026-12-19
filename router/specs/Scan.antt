@@ -1,0 +1,76 @@
+-- How the router's private functions read a path. No public contract rests on this file:
+-- `proofs/Matching.antt` ties each function to `Match.antt`.
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.router.specs.Match use IsPattern
+from Rattle.router.specs.Table use AreAmbiguous, HasPath, Route
+from Rattle.router.types use Literal, Param, pattern-Segment as Segment
+from native.Bool use eqb
+from native.List use get_elem?
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- What comes before the next slash, and the rest from that slash on.
+abbrev pub segment : List ℕ → List ℕ
+segment [] = []
+segment (b ∷ rest) = cond (eqb b 47) [] (b ∷ segment rest)
+
+abbrev pub beyond : List ℕ → List ℕ
+beyond [] = []
+beyond (b ∷ rest) = cond (eqb b 47) (b ∷ rest) (beyond rest)
+
+abbrev pub same : (one other : List ℕ) → Bool
+same [] [] = true
+same [] (_ ∷ _) = false
+same (_ ∷ _) [] = false
+same (a ∷ one) (b ∷ other) = eqb a b && same one other
+
+abbrev pub with_value : List ℕ → Option (List (List ℕ)) → Option (List (List ℕ))
+with_value _ none = none
+with_value [] (some _) = none
+with_value (b ∷ value) (some values) = some ((b ∷ value) ∷ values)
+
+abbrev pub find : List Segment → (path : List ℕ) → Option (List (List ℕ))
+find [] [] = some []
+find [] (_ ∷ _) = none
+find (_ ∷ _) [] = none
+find (Literal word ∷ rest) (b ∷ path) =
+    cond (eqb b 47 && same word (segment path)) (find rest (beyond path)) none
+find (Param _ ∷ rest) (b ∷ path) = cond (eqb b 47) (with_value (segment path) (find rest (beyond path))) none
+
+abbrev pub is_empty : List ℕ → Bool
+is_empty [] = true
+is_empty (_ ∷ _) = false
+
+abbrev pub overlaps : (one other : List Segment) → Bool
+overlaps [] [] = true
+overlaps [] (_ ∷ _) = false
+overlaps (_ ∷ _) [] = false
+overlaps (Literal a ∷ one) (Literal b ∷ other) = same a b && overlaps one other
+overlaps (Literal a ∷ one) (Param _ ∷ other) = not (is_empty a) && overlaps one other
+overlaps (Param _ ∷ one) (Literal b ∷ other) = not (is_empty b) && overlaps one other
+overlaps (Param _ ∷ one) (Param _ ∷ other) = overlaps one other
+
+-- The values that were found so far, before those of the rest.
+abbrev pub before : List (List ℕ) → Option (List (List ℕ)) → Option (List (List ℕ))
+before _ none = none
+before found (some values) = some (found ++ values)
+
+-- No route before number `i` takes this request, and `has_path` tells whether one has its path.
+abbrev pub Passed : List Route → (method path : List ℕ) → (has_path : Bool) → (i : ℕ) → Type 0
+Passed routes method path has_path i =
+    (has_path ≡ true → HasPath routes path)
+    × ((j : ℕ) (route : Route) → j < i → get_elem? routes j ≡ some route
+        → (find route.pattern path ≡ none) ⊎ ((route.method ≢ method) × (has_path ≡ true)))
+
+-- The routes before number `second` would make a table.
+abbrev pub Clear : List Route → (second : ℕ) → Type 0
+Clear routes second =
+    ((j : ℕ) (route : Route) → j < second → get_elem? routes j ≡ some route → IsPattern route.pattern)
+    × ((i j : ℕ) → j < second → AreAmbiguous routes i j → ⊥)
+
+-- No route before number `first` is ambiguous with number `second`.
+abbrev pub ClearOf : List Route → (first second : ℕ) → Type 0
+ClearOf routes first second = (i : ℕ) → i < first → AreAmbiguous routes i second → ⊥

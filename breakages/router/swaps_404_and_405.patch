@@ -1,0 +1,11 @@
+Refused at: expected type `HasPath known.fields_of-self.routes known.args.path.now → ⊥`
+--- a/router/src/table.rt
++++ b/router/src/table.rt
+@@ -113,6 +113,6 @@
+             }
+             i += 1;
+         }
+-        if has_path { Outcome::MethodNotAllowed } else { Outcome::NotFound }
++        if has_path { Outcome::NotFound } else { Outcome::MethodNotAllowed }
+     }
+ }

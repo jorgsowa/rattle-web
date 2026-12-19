@@ -1,0 +1,12 @@
+Refused at: matching-find
+--- a/router/src/matching.rt
++++ b/router/src/matching.rt
+@@ -30,7 +30,7 @@
+         let value = &path[at + 1..end];
+         match segment {
+             Segment::Literal(word) => {
+-                if !same(word, value) {
++                if word.len() != value.len() {
+                     return None;
+                 }
+             }

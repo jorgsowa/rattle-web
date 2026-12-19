@@ -1,6 +1,6 @@
 #!/bin/bash
 # Plants one bug at a time in a copy of the project, and expects the build to refuse each where its patch says.
-# Usage, in the build container: toolchain/breakages.sh CRATE
+# Usage, in the build container: toolchain/breakages.sh CRATE [NAME]
 set -euo pipefail
 
 crate=$1
@@ -12,7 +12,7 @@ failures=0
 mkdir -p "$work" "$logs"
 ln -sfn "$(cd "$project/../rattle" && pwd)" "$work/rattle"
 
-for patch in "$project/breakages/$crate"/*.patch; do
+for patch in "$project/breakages/$crate"/${2:-*}.patch; do
     name=$(basename "$patch" .patch)
     goal=$(sed -n 's/^Refused at: //p' "$patch")
     log=$logs/breakage-$crate-$name.log

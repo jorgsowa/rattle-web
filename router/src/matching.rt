@@ -1,0 +1,91 @@
+//! Matching one pattern against one path, and two patterns against each other.
+
+use crate::pattern::Segment;
+
+/// Where the segment that starts at `from` ends: at the next slash, or at the path's end.
+fn segment_end(path: &[u8], from: usize) -> usize
+    requires { from ≤ length path.now }
+    ensures bounds { from ≤ result × result ≤ length path.now }
+    ensures inside { take (result - from) (drop from path.now) ≡ specs.segment (drop from path.now) }
+    ensures after { drop result path.now ≡ specs.beyond (drop from path.now) }
+{
+    let mut end = from;
+    while end < path.len() && path[end] != b'/' {
+        end += 1;
+    }
+    end
+}
+
+/// The values of the pattern's parameters, if the path matches.
+pub fn find(pattern: &[Segment], path: &[u8]) -> Option<Vec<Vec<u8>>>
+    ensures { result ≡ specs.find pattern.now path.now }
+{
+    let mut found = Vec::new();
+    let mut at = 0;
+    for segment in pattern {
+        if at == path.len() || path[at] != b'/' {
+            return None;
+        }
+        let end = segment_end(path, at + 1);
+        let value = &path[at + 1..end];
+        match segment {
+            Segment::Literal(word) => {
+                if !same(word, value) {
+                    return None;
+                }
+            }
+            Segment::Param(_) => {
+                if value.is_empty() {
+                    return None;
+                }
+                found.push(value.to_vec());
+            }
+        }
+        at = end;
+    }
+    if at == path.len() { Some(found) } else { None }
+}
+
+pub fn same(one: &[u8], other: &[u8]) -> bool
+    ensures { result ≡ specs.same one.now other.now }
+{
+    if one.len() != other.len() {
+        return false;
+    }
+    for i in 0..one.len() {
+        if one[i] != other[i] {
+            return false;
+        }
+    }
+    true
+}
+
+fn overlap_here(one: &Segment, other: &Segment) -> bool
+    ensures { result ≡ specs.overlaps [ one.now ] [ other.now ] }
+{
+    match one {
+        Segment::Literal(a) => match other {
+            Segment::Literal(b) => same(a, b),
+            Segment::Param(_) => !a.is_empty(),
+        },
+        Segment::Param(_) => match other {
+            Segment::Literal(b) => !b.is_empty(),
+            Segment::Param(_) => true,
+        },
+    }
+}
+
+/// Whether some path matches both patterns.
+pub fn overlaps(one: &[Segment], other: &[Segment]) -> bool
+    ensures { result ≡ specs.overlaps one.now other.now }
+{
+    if one.len() != other.len() {
+        return false;
+    }
+    for i in 0..one.len() {
+        if !overlap_here(&one[i], &other[i]) {
+            return false;
+        }
+    }
+    true
+}

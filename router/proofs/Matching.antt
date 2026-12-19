@@ -1,0 +1,193 @@
+-- A matcher that reads a path once, and that it finds just what `specs/Match.antt` says.
+from Prim.Native.Nat use ℕ
+from Rattle.router.specs.Match use Fits, IsPattern, Matches, Overlap, fill, has_no_slash
+from Rattle.router.specs.Scan use
+    beyond, find, is_empty, overlaps, same, segment, with_value
+from Rattle.router.types use Literal, Param, pattern-Segment as Segment
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+segment-beyond : (path : List ℕ) → segment path ++ beyond path ≡ path
+segment-beyond [] = refl
+segment-beyond (b ∷ rest) = grind_qf (segment-beyond rest)
+
+segment-has_no_slash : (path : List ℕ) → has_no_slash (segment path) ≡ true
+segment-has_no_slash [] = refl
+segment-has_no_slash (b ∷ rest) = grind_qf (segment-has_no_slash rest)
+
+pub same-equal : (one other : List ℕ) → same one other ≡ true → one ≡ other
+same-equal [] [] _ = refl
+same-equal [] (_ ∷ _) is = absurd grind_qf
+same-equal (_ ∷ _) [] is = absurd grind_qf
+same-equal (a ∷ one) (b ∷ other) is =
+    let first : a ≡ b = grind_qf in
+    let later : one ≡ other = same-equal one other grind_qf in
+    cc
+
+pub same-refl : (one : List ℕ) → same one one ≡ true
+same-refl [] = refl
+same-refl (b ∷ one) = grind_qf (same-refl one)
+
+-- A filled pattern is empty or starts with a slash, so a segment before it ends where it starts.
+segment-fill : (word : List ℕ) (rest : List Segment) (values : List (List ℕ))
+    → has_no_slash word ≡ true → segment (word ++ fill rest values) ≡ word
+segment-fill [] [] values _ = refl
+segment-fill [] (Literal _ ∷ _) values _ = refl
+segment-fill [] (Param _ ∷ _) [] _ = refl
+segment-fill [] (Param _ ∷ _) (_ ∷ _) _ = refl
+segment-fill (b ∷ word) rest values is = grind_qf (segment-fill word rest values grind_qf)
+
+beyond-fill : (word : List ℕ) (rest : List Segment) (values : List (List ℕ))
+    → has_no_slash word ≡ true → beyond (word ++ fill rest values) ≡ fill rest values
+beyond-fill [] [] values _ = refl
+beyond-fill [] (Literal _ ∷ _) values _ = refl
+beyond-fill [] (Param _ ∷ _) [] _ = refl
+beyond-fill [] (Param _ ∷ _) (_ ∷ _) _ = refl
+beyond-fill (b ∷ word) rest values is = grind_qf (beyond-fill word rest values grind_qf)
+
+with_value-some : (value : List ℕ) (values : List (List ℕ))
+    → value ≢ [] → with_value value (some values) ≡ some (value ∷ values)
+with_value-some [] values is = absurd (is refl)
+with_value-some (_ ∷ _) values _ = refl
+
+with_value-from : (value : List ℕ) (later : Option (List (List ℕ))) (all : List (List ℕ))
+    → with_value value later ≡ some all
+    → (values : List (List ℕ)) × (later ≡ some values) × (all ≡ value ∷ values) × (value ≢ [])
+with_value-from _ none all is = absurd cc
+with_value-from [] (some _) all is = absurd cc
+with_value-from (b ∷ value) (some values) all is = (values, refl, cc, λ empty. cc)
+
+find-fill : (pattern : List Segment) (values : List (List ℕ))
+    → IsPattern pattern → Fits pattern values → find pattern (fill pattern values) ≡ some values
+find-fill [] [] _ _ = refl
+find-fill [] (_ ∷ _) _ fits = absurd fits
+find-fill (Literal word ∷ rest) values (plain, good) fits =
+    rw (segment-fill word rest values plain, beyond-fill word rest values plain, same-refl word)
+      (find-fill rest values good fits)
+find-fill (Param _ ∷ rest) [] _ fits = absurd fits
+find-fill (Param _ ∷ rest) (value ∷ values) good (some_value, plain, fits) =
+    rw (segment-fill value rest values plain, beyond-fill value rest values plain, find-fill rest values good fits)
+      (with_value-some value values some_value)
+
+pub find-complete : (pattern : List Segment) (values : List (List ℕ)) (path : List ℕ)
+    → IsPattern pattern → Matches pattern values path → find pattern path ≡ some values
+find-complete pattern values path good (fits, filled) =
+    ap (find pattern) (sym filled) ∙ find-fill pattern values good fits
+
+pub find-sound : (pattern : List Segment) (path : List ℕ) (values : List (List ℕ))
+    → find pattern path ≡ some values → Matches pattern values path
+find-sound [] [] [] _ = (tt, refl)
+find-sound [] [] (_ ∷ _) is = absurd cc
+find-sound [] (_ ∷ _) values is = absurd cc
+find-sound (Literal _ ∷ _) [] values is = absurd cc
+find-sound (Param _ ∷ _) [] values is = absurd cc
+find-sound (Literal word ∷ rest) (b ∷ path) values is =
+    let slash : b ≡ 47 = grind_qf in
+    let word_is : word ≡ segment path = same-equal word (segment path) grind_qf in
+    let (fits, filled) = find-sound rest (beyond path) values grind_qf in
+    (fits, grind_qf only (slash, word_is, filled, segment-beyond path))
+find-sound (Param name ∷ rest) (b ∷ path) values is =
+    let slash : b ≡ 47 = grind_qf in
+    let (later, found, all, some_value) =
+      with_value-from (segment path) (find rest (beyond path)) values grind_qf in
+    let (fits, filled) = find-sound rest (beyond path) later found in
+    subst (λ all. Matches (Param name ∷ rest) all (b ∷ path)) (sym all)
+      ((some_value, segment-has_no_slash path, fits), grind_qf only (slash, filled, segment-beyond path))
+
+pub matches-unique : (pattern : List Segment) (one other : List (List ℕ)) (path : List ℕ)
+    → IsPattern pattern → Matches pattern one path → Matches pattern other path → one ≡ other
+matches-unique pattern one other path good first second =
+    let a = find-complete pattern one path good first in
+    let b = find-complete pattern other path good second in
+    cc
+
+-- ---- Overlap
+
+not_empty : (word : List ℕ) → not (is_empty word) ≡ true → word ≢ []
+not_empty [] is = absurd cc
+not_empty (_ ∷ _) _ = λ empty. cc
+
+is_not_empty : (word : List ℕ) → word ≢ [] → not (is_empty word) ≡ true
+is_not_empty [] is = absurd (is refl)
+is_not_empty (_ ∷ _) _ = refl
+
+longer : {one other : List ℕ} (word : List ℕ) → one ≡ other → 47 ∷ word ++ one ≡ 47 ∷ word ++ other
+longer word is = ap (λ rest. 47 ∷ word ++ rest) is
+
+pub overlaps-sound : (one other : List Segment)
+    → IsPattern one → IsPattern other → overlaps one other ≡ true → Overlap one other
+overlaps-sound [] [] _ _ _ = ([], [], [], (tt, refl), (tt, refl))
+overlaps-sound [] (_ ∷ _) _ _ is = absurd cc
+overlaps-sound (Literal _ ∷ _) [] _ _ is = absurd cc
+overlaps-sound (Param _ ∷ _) [] _ _ is = absurd cc
+overlaps-sound (Literal a ∷ one) (Literal b ∷ other) (_, good) (_, right) is =
+    let (path, values, others, (fits, filled), (fit, fills)) = overlaps-sound one other good right grind_qf in
+    let same_word : a ≡ b = same-equal a b grind_qf in
+    (47 ∷ a ++ path, values, others, (fits, longer a filled),
+      (fit, ap (λ word. 47 ∷ word ++ fill other others) (sym same_word) ∙ longer a fills))
+overlaps-sound (Literal a ∷ one) (Param _ ∷ other) (plain, good) right is =
+    let (path, values, others, (fits, filled), (fit, fills)) = overlaps-sound one other good right grind_qf in
+    (47 ∷ a ++ path, values, a ∷ others, (fits, longer a filled),
+      ((not_empty a grind_qf, plain, fit), longer a fills))
+overlaps-sound (Param _ ∷ one) (Literal b ∷ other) good (plain, right) is =
+    let (path, values, others, (fits, filled), (fit, fills)) = overlaps-sound one other good right grind_qf in
+    (47 ∷ b ++ path, b ∷ values, others, ((not_empty b grind_qf, plain, fits), longer b filled),
+      (fit, longer b fills))
+overlaps-sound (Param _ ∷ one) (Param _ ∷ other) good right is =
+    let (path, values, others, (fits, filled), (fit, fills)) = overlaps-sound one other good right is in
+    let letter = [ 97 ] in
+    (47 ∷ letter ++ path, letter ∷ values, letter ∷ others,
+      ((not_empty letter refl, refl, fits), longer letter filled),
+      ((not_empty letter refl, refl, fit), longer letter fills))
+
+-- Both sides of an equation between filled patterns come apart after the first segment.
+apart : (a b : List ℕ) (one other : List Segment) (values others : List (List ℕ))
+    → has_no_slash a ≡ true → has_no_slash b ≡ true
+    → 47 ∷ a ++ fill one values ≡ 47 ∷ b ++ fill other others
+    → (a ≡ b) × (fill one values ≡ fill other others)
+apart a b one other values others plain flat is =
+    let tails : a ++ fill one values ≡ b ++ fill other others = cc in
+    (sym (segment-fill a one values plain) ∙ ap segment tails ∙ segment-fill b other others flat,
+      sym (beyond-fill a one values plain) ∙ ap beyond tails ∙ beyond-fill b other others flat)
+
+overlaps-filled : (one other : List Segment) (values others : List (List ℕ))
+    → IsPattern one → IsPattern other → Fits one values → Fits other others
+    → fill one values ≡ fill other others → overlaps one other ≡ true
+overlaps-filled [] [] _ _ _ _ _ _ _ = refl
+overlaps-filled [] (Literal _ ∷ _) _ _ _ _ _ _ is = absurd cc
+overlaps-filled [] (Param _ ∷ _) _ [] _ _ _ fit _ = absurd fit
+overlaps-filled [] (Param _ ∷ _) _ (_ ∷ _) _ _ _ _ is = absurd cc
+overlaps-filled (Literal _ ∷ _) [] _ _ _ _ _ _ is = absurd cc
+overlaps-filled (Param _ ∷ _) [] [] _ _ _ fits _ _ = absurd fits
+overlaps-filled (Param _ ∷ _) [] (_ ∷ _) _ _ _ _ _ is = absurd cc
+overlaps-filled (Literal a ∷ one) (Literal b ∷ other) values others (plain, good) (flat, right) fits fit is =
+    let (word, rest) = apart a b one other values others plain flat is in
+    let later = overlaps-filled one other values others good right fits fit rest in
+    let equal : same a b ≡ true = ap (same a) (sym word) ∙ same-refl a in
+    grind_qf only (later, equal)
+overlaps-filled (Literal a ∷ one) (Param _ ∷ other) values [] _ _ _ fit _ = absurd fit
+overlaps-filled (Literal a ∷ one) (Param _ ∷ other) values (b ∷ others) (plain, good) right fits (some_value, flat, fit) is =
+    let (word, rest) = apart a b one other values others plain flat is in
+    let later = overlaps-filled one other values others good right fits fit rest in
+    let full : not (is_empty a) ≡ true = is_not_empty a (λ empty. some_value (sym word ∙ empty)) in
+    grind_qf only (later, full)
+overlaps-filled (Param _ ∷ one) (Literal b ∷ other) [] others _ _ fits _ _ = absurd fits
+overlaps-filled (Param _ ∷ one) (Literal b ∷ other) (a ∷ values) others good (flat, right) (some_value, plain, fits) fit is =
+    let (word, rest) = apart a b one other values others plain flat is in
+    let later = overlaps-filled one other values others good right fits fit rest in
+    let full : not (is_empty b) ≡ true = is_not_empty b (λ empty. some_value (word ∙ empty)) in
+    grind_qf only (later, full)
+overlaps-filled (Param _ ∷ one) (Param _ ∷ other) [] _ _ _ fits _ _ = absurd fits
+overlaps-filled (Param _ ∷ one) (Param _ ∷ other) (_ ∷ _) [] _ _ _ fit _ = absurd fit
+overlaps-filled (Param _ ∷ one) (Param _ ∷ other) (a ∷ values) (b ∷ others) good right (_, plain, fits) (_, flat, fit) is =
+    let (_, rest) = apart a b one other values others plain flat is in
+    overlaps-filled one other values others good right fits fit rest
+
+pub overlaps-complete : (one other : List Segment)
+    → IsPattern one → IsPattern other → Overlap one other → overlaps one other ≡ true
+overlaps-complete one other good right (path, values, others, (fits, filled), (fit, fills)) =
+    overlaps-filled one other values others good right fits fit (filled ∙ sym fills)

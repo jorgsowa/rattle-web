@@ -1,0 +1,49 @@
+-- When a path matches a route's pattern. Paths and parameters are raw bytes, with no percent-decoding.
+from Prim.Native.Nat use ℕ
+from Rattle.router.types use Literal, Param, pattern-Segment as Segment
+from native.Bool use eqb
+from std.Bool use Bool, not, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Path use ◌≡◌
+
+-- 47 is the slash.
+abbrev pub has_no_slash : List ℕ → Bool
+has_no_slash [] = true
+has_no_slash (b ∷ rest) = not (eqb b 47) && has_no_slash rest
+
+-- The path that a pattern gives when these values take its parameters' places.
+abbrev pub fill : List Segment → (values : List (List ℕ)) → List ℕ
+fill [] _ = []
+fill (Literal word ∷ rest) values = 47 ∷ word ++ fill rest values
+fill (Param _ ∷ rest) [] = 47 ∷ fill rest []
+fill (Param _ ∷ rest) (value ∷ values) = 47 ∷ value ++ fill rest values
+
+-- There is one value for each parameter. None is empty or has a slash.
+abbrev pub Fits : List Segment → (values : List (List ℕ)) → Type 0
+Fits [] [] = Unit
+Fits [] (_ ∷ _) = ⊥
+Fits (Literal _ ∷ rest) values = Fits rest values
+Fits (Param _ ∷ rest) [] = ⊥
+Fits (Param _ ∷ rest) (value ∷ values) = (value ≢ []) × (has_no_slash value ≡ true) × Fits rest values
+
+abbrev pub Matches : List Segment → (values : List (List ℕ)) → (path : List ℕ) → Type 0
+Matches pattern values path = Fits pattern values × (fill pattern values ≡ path)
+
+-- A literal has no slash, so a pattern has one segment for each of its slashes.
+abbrev pub IsPattern : List Segment → Type 0
+IsPattern [] = Unit
+IsPattern (Literal word ∷ rest) = (has_no_slash word ≡ true) × IsPattern rest
+IsPattern (Param _ ∷ rest) = IsPattern rest
+
+-- The same, as the router tests it.
+abbrev pub is_pattern : List Segment → Bool
+is_pattern [] = true
+is_pattern (Literal word ∷ rest) = has_no_slash word && is_pattern rest
+is_pattern (Param _ ∷ rest) = is_pattern rest
+
+-- Two patterns overlap if some path matches both.
+abbrev pub Overlap : (one other : List Segment) → Type 0
+Overlap one other =
+    (path : List ℕ) × (values : List (List ℕ)) × (others : List (List ℕ))
+    × Matches one values path × Matches other others path

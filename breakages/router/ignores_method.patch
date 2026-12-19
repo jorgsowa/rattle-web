@@ -1,0 +1,12 @@
+Refused at: table-impl-Table-dispatch
+--- a/router/src/table.rt
++++ b/router/src/table.rt
+@@ -106,7 +106,7 @@
+         while i < self.routes.len() {
+             let route = &self.routes[i];
+             if let Some(values) = find(&route.pattern, path) {
+-                if same(&route.method, method) {
++                if !method.is_empty() {
+                     return Outcome::Found(i, values);
+                 }
+                 has_path = true;

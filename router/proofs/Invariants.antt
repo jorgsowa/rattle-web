@@ -1,0 +1,57 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌-◌, ◌≤◌
+use Rattle.router.crate.given {𝓁} as goal
+from Rattle.router.specs.Match use has_no_slash, is_pattern
+from Rattle.router.specs.Scan use
+    Clear, ClearOf, Passed, before, beyond, find, overlaps, same, segment
+from native.List use drop, length, take
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub pattern-has_no_slash : goal.pattern-has_no_slash-given {0}
+pattern-has_no_slash = record { loop-b = λ now. has_no_slash now.word.now ≡ has_no_slash now.b-iterator }
+
+abbrev pub pattern-is_pattern : goal.pattern-is_pattern-given {0}
+pattern-is_pattern = record { loop-segment = λ now. is_pattern now.pattern.now ≡ is_pattern now.segment-iterator }
+
+abbrev pub matching-segment_end : goal.matching-segment_end-given {0}
+matching-segment_end = record {
+  loop-end = λ now.
+      let rest = drop now.from now.path.now in
+      (now.from ≤ now.end) × (now.end ≤ length now.path.now)
+      × (segment rest ≡ take (now.end - now.from) rest ++ segment (drop now.end now.path.now))
+      × (beyond rest ≡ beyond (drop now.end now.path.now));
+  loop-end-measure = λ now. length now.path - now.end;
+}
+
+abbrev pub matching-find : goal.matching-find-given {0}
+matching-find = record {
+  loop-segment = λ now.
+      (now.at ≤ length now.path.now)
+      × (find now.pattern.now now.path.now ≡ before now.found (find now.segment-iterator (drop now.at now.path.now)));
+}
+
+abbrev pub matching-same : goal.matching-same-given {0}
+matching-same = record {
+  loop-i = λ now. same now.one.now now.other.now ≡ same (drop now.i now.one.now) (drop now.i now.other.now);
+}
+
+abbrev pub matching-overlaps : goal.matching-overlaps-given {0}
+matching-overlaps = record {
+  loop-i = λ now. overlaps now.one.now now.other.now ≡ overlaps (drop now.i now.one.now) (drop now.i now.other.now);
+}
+
+abbrev pub table-impl-Table-new : goal.table-impl-Table-new-given {0}
+table-impl-Table-new = record {
+  outer = λ now. Clear now.routes now.second;
+  outer-measure = λ now. length now.routes - now.second;
+  inner = λ now. ClearOf now.routes now.first now.second;
+  inner-measure = λ now. now.second - now.first;
+}
+
+abbrev pub table-impl-Table-dispatch : goal.table-impl-Table-dispatch-given {0}
+table-impl-Table-dispatch = record {
+  loop-i = λ now. Passed now.fields_of-self.routes now.method.now now.path.now now.has_path now.i;
+  loop-i-measure = λ now. length now.fields_of-self.routes - now.i;
+}

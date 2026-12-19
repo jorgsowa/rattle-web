@@ -1,0 +1,12 @@
+Refused at: table-impl-Table-new
+--- a/router/src/table.rt
++++ b/router/src/table.rt
+@@ -77,7 +77,7 @@
+         'outer: while second < routes.len() {
+             let b = &routes[second];
+             let (method, pattern) = (&b.method, &b.pattern);
+-            let mut first = 0;
++            let mut first = 1;
+             'inner: while first < second {
+                 let a = &routes[first];
+                 if same(&a.method, method) && overlaps(&a.pattern, pattern) {

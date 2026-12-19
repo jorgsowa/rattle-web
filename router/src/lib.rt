@@ -1,0 +1,13 @@
+//! Routes, and which one takes a request.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod matching;
+mod pattern;
+mod table;
+#[cfg(test)]
+mod tests;
+
+pub use pattern::Segment;
+pub use table::{Access, Ambiguous, Outcome, Route, Table};

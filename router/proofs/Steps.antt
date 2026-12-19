@@ -1,0 +1,209 @@
+-- What each turn of the router's loops does to the functions of `specs/Scan.antt`.
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_drop, drop_at, take_next
+from Rattle.router.specs.Scan use
+    before, beyond, find, overlaps, same, segment, with_value
+from Rattle.router.types use Literal, Param, pattern-Segment as Segment
+from native.List use drop, drop-drop, drop_of_length-le, get_elem?, length, take
+from std.Bool use false, true, ◌&&◌
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub before-nil : (it : Option (List (List ℕ))) → before [] it ≡ it
+before-nil none = refl
+before-nil (some _) = refl
+
+pub before-value : (found : List (List ℕ)) (value : List ℕ) (it : Option (List (List ℕ)))
+    → value ≢ [] → before found (with_value value it) ≡ before (found ++ [ value ]) it
+before-value found value none _ = refl
+before-value found [] (some values) is = absurd (is refl)
+before-value found (b ∷ value) (some values) _ = ap some (sym (append_assoc found [ b ∷ value ] values))
+
+pub find-literal : (word : List ℕ) (rest : List Segment) (b : ℕ) (path : List ℕ)
+    → b ≡ 47 → same word (segment path) ≡ true
+    → find (Literal word ∷ rest) (b ∷ path) ≡ find rest (beyond path)
+find-literal word rest b path slash equal = rw (slash, equal) refl
+
+pub find-param : (name : List ℕ) (rest : List Segment) (b : ℕ) (path : List ℕ)
+    → b ≡ 47 → find (Param name ∷ rest) (b ∷ path) ≡ with_value (segment path) (find rest (beyond path))
+find-param name rest b path slash = rw slash refl
+
+pub find-no_slash : (first : Segment) (rest : List Segment) (b : ℕ) (path : List ℕ)
+    → b ≢ 47 → find (first ∷ rest) (b ∷ path) ≡ none
+find-no_slash (Literal _) rest b path other = grind_qf
+find-no_slash (Param _) rest b path other = grind_qf
+
+mod _ {A : Type 0} where
+  pub opens : (list : List A) (i : ℕ) {x : A} → get_elem? list i ≡ some x → drop i list ≡ x ∷ drop (i + 1) list
+  opens list i {x} is =
+      let next : i + 1 ≡ suc i = omega in
+      rw next (drop_at list i is)
+
+find-end : (first : Segment) (rest : List Segment) → find (first ∷ rest) [] ≡ none
+find-end (Literal _) rest = refl
+find-end (Param _) rest = refl
+
+with_value-empty : (it : Option (List (List ℕ))) → with_value [] it ≡ none
+with_value-empty none = refl
+with_value-empty (some _) = refl
+
+unlike : (word : List ℕ) (rest : List Segment) (path : List ℕ)
+    → same word (segment path) ≡ false → find (Literal word ∷ rest) (47 ∷ path) ≡ none
+unlike word rest path is = rw is refl
+
+-- One turn of `find`. Its state is `found`, `at` and the segments that are `left`.
+mod _ (pattern : List Segment) (path : List ℕ) (found : List (List ℕ)) (at : ℕ) (left : List Segment)
+    (so_far : find pattern path ≡ before found (find left (drop at path))) where
+  stops : find left (drop at path) ≡ none → none ≡ find pattern path
+  stops is = sym (so_far ∙ ap (before found) is)
+
+  pub stops_past : {first : Segment} {rest : List Segment}
+      → left ≡ first ∷ rest → at ≡ length path → none ≡ find pattern path
+  stops_past {first} {rest} more is =
+      let nothing : drop at path ≡ [] = drop_of_length-le path omega in
+      stops (rw (more, nothing) (find-end first rest))
+
+  pub stops_other : {first : Segment} {rest : List Segment} {b : ℕ}
+      → left ≡ first ∷ rest → get_elem? path at ≡ some b → b ≢ 47 → none ≡ find pattern path
+  stops_other {first} {rest} {b} more is other =
+      stops (rw (more, opens path at is) (find-no_slash first rest b _ other))
+
+  pub stops_unlike : {word : List ℕ} {rest : List Segment}
+      → left ≡ Literal word ∷ rest → get_elem? path at ≡ some 47
+      → same word (segment (drop (at + 1) path)) ≡ false → none ≡ find pattern path
+  stops_unlike {word} {rest} more is differs =
+      stops (rw (more, opens path at is) (unlike word rest (drop (at + 1) path) differs))
+
+  pub stops_empty : {name : List ℕ} {rest : List Segment}
+      → left ≡ Param name ∷ rest → get_elem? path at ≡ some 47
+      → segment (drop (at + 1) path) ≡ [] → none ≡ find pattern path
+  stops_empty {name} {rest} more is empty =
+      stops (rw (more, opens path at is)
+        (find-param name rest 47 (drop (at + 1) path) refl
+          ∙ ap (λ v. with_value v (find rest (beyond (drop (at + 1) path)))) empty
+          ∙ with_value-empty (find rest (beyond (drop (at + 1) path)))))
+
+  pub turn_literal : {word : List ℕ} {rest : List Segment} {end : ℕ}
+      → left ≡ Literal word ∷ rest → get_elem? path at ≡ some 47
+      → same word (segment (drop (at + 1) path)) ≡ true → drop end path ≡ beyond (drop (at + 1) path)
+      → find pattern path ≡ before found (find rest (drop end path))
+  turn_literal {word} {rest} more is equal after =
+      so_far ∙ ap (before found) (rw (more, opens path at is, after) (find-literal word rest 47 (drop (at + 1) path) refl equal))
+
+  pub turn_param : {name value : List ℕ} {rest : List Segment} {end : ℕ}
+      → left ≡ Param name ∷ rest → get_elem? path at ≡ some 47
+      → segment (drop (at + 1) path) ≡ value → value ≢ [] → drop end path ≡ beyond (drop (at + 1) path)
+      → find pattern path ≡ before (found ++ [ value ]) (find rest (drop end path))
+  turn_param {name} {value} {rest} {end} more is taken some_value after =
+      let here : find left (drop at path) ≡ with_value value (find rest (drop end path)) =
+        rw (more, opens path at is, after)
+          (find-param name rest 47 (drop (at + 1) path) refl ∙ ap (λ v. with_value v (find rest (beyond (drop (at + 1) path)))) taken) in
+      so_far ∙ ap (before found) here ∙ before-value found value _ some_value
+
+pub same-unequal : (one other : List ℕ) → (length one ≢ length other) → false ≡ same one other
+same-unequal [] [] is = absurd (is refl)
+same-unequal [] (_ ∷ _) _ = refl
+same-unequal (_ ∷ _) [] _ = refl
+same-unequal (a ∷ one) (b ∷ other) is = grind_qf (same-unequal one other (λ e. is (ap suc e)))
+
+pub same-opens : {one other : List ℕ} {i a b : ℕ}
+    → get_elem? one i ≡ some a → get_elem? other i ≡ some b
+    → same (drop i one) (drop i other) ≡ same [ a ] [ b ] && same (drop (i + 1) one) (drop (i + 1) other)
+same-opens {one} {other} {i} at_one at_other = rw (opens one i at_one, opens other i at_other) grind_qf
+
+pub overlaps-unequal : (one other : List Segment) → (length one ≢ length other) → false ≡ overlaps one other
+overlaps-unequal [] [] is = absurd (is refl)
+overlaps-unequal [] (_ ∷ _) _ = refl
+overlaps-unequal (_ ∷ _) [] _ = refl
+overlaps-unequal (Literal _ ∷ one) (Literal _ ∷ other) is = grind_qf (overlaps-unequal one other (λ e. is (ap suc e)))
+overlaps-unequal (Literal _ ∷ one) (Param _ ∷ other) is = grind_qf (overlaps-unequal one other (λ e. is (ap suc e)))
+overlaps-unequal (Param _ ∷ one) (Literal _ ∷ other) is = grind_qf (overlaps-unequal one other (λ e. is (ap suc e)))
+overlaps-unequal (Param _ ∷ one) (Param _ ∷ other) is = overlaps-unequal one other (λ e. is (ap suc e))
+
+overlaps-first : (a b : Segment) (one other : List Segment)
+    → overlaps (a ∷ one) (b ∷ other) ≡ overlaps [ a ] [ b ] && overlaps one other
+overlaps-first (Literal _) (Literal _) one other = grind_qf
+overlaps-first (Literal _) (Param _) one other = grind_qf
+overlaps-first (Param _) (Literal _) one other = grind_qf
+overlaps-first (Param _) (Param _) one other = refl
+
+pub overlaps-opens : {one other : List Segment} {i : ℕ} {a b : Segment}
+    → get_elem? one i ≡ some a → get_elem? other i ≡ some b
+    → overlaps (drop i one) (drop i other)
+      ≡ overlaps [ a ] [ b ] && overlaps (drop (i + 1) one) (drop (i + 1) other)
+overlaps-opens {one} {other} {i} {a} {b} at_one at_other =
+    rw (opens one i at_one, opens other i at_other) (overlaps-first a b _ _)
+
+pub wraps : (i end size : ℕ) → i < end → end < size → (i + 1) % size ≡ i + 1
+wraps i end size less fits = grind auto
+
+pub same-stops : (one other : List ℕ) (i : ℕ) {a b : ℕ}
+    → same one other ≡ same (drop i one) (drop i other)
+    → get_elem? one i ≡ some a → get_elem? other i ≡ some b → a ≢ b → false ≡ same one other
+same-stops one other i so_far at_one at_other differs = grind_qf (so_far, same-opens {one = one} {other = other} {i = i} at_one at_other, differs)
+
+pub same-next : (one other : List ℕ) (i : ℕ) {a b : ℕ}
+    → same one other ≡ same (drop i one) (drop i other)
+    → get_elem? one i ≡ some a → get_elem? other i ≡ some b → a ≡ b
+    → same one other ≡ same (drop (i + 1) one) (drop (i + 1) other)
+same-next one other i so_far at_one at_other equal = grind_qf (so_far, same-opens {one = one} {other = other} {i = i} at_one at_other, equal)
+
+pub overlaps-stops : (one other : List Segment) (i : ℕ) {a b : Segment}
+    → overlaps one other ≡ overlaps (drop i one) (drop i other)
+    → get_elem? one i ≡ some a → get_elem? other i ≡ some b
+    → overlaps [ a ] [ b ] ≡ false → false ≡ overlaps one other
+overlaps-stops one other i so_far at_one at_other apart =
+    sym (so_far ∙ overlaps-opens {one = one} {other = other} {i = i} at_one at_other ∙ ap (λ it. it && overlaps (drop (i + 1) one) (drop (i + 1) other)) apart)
+
+pub overlaps-next : (one other : List Segment) (i : ℕ) {a b : Segment}
+    → overlaps one other ≡ overlaps (drop i one) (drop i other)
+    → get_elem? one i ≡ some a → get_elem? other i ≡ some b
+    → overlaps [ a ] [ b ] ≡ true → overlaps one other ≡ overlaps (drop (i + 1) one) (drop (i + 1) other)
+overlaps-next one other i so_far at_one at_other meet =
+    so_far ∙ overlaps-opens {one = one} {other = other} {i = i} at_one at_other ∙ ap (λ it. it && overlaps (drop (i + 1) one) (drop (i + 1) other)) meet
+
+pub is_nothing : (list : List ℕ) → length list ≡ 0 → list ≡ []
+is_nothing [] _ = refl
+is_nothing (_ ∷ _) is = absurd omega
+
+segment-on : (b : ℕ) (rest : List ℕ) → b ≢ 47 → segment (b ∷ rest) ≡ b ∷ segment rest
+segment-on b rest other = grind_qf
+
+beyond-on : (b : ℕ) (rest : List ℕ) → b ≢ 47 → beyond (b ∷ rest) ≡ beyond rest
+beyond-on b rest other = grind_qf
+
+pub at_break : (path : List ℕ) (end : ℕ) → (length path ≤ end) ⊎ (get_elem? path end ≡ some 47)
+    → (segment (drop end path) ≡ []) × (beyond (drop end path) ≡ drop end path)
+at_break path end (inl past) = rw (drop_of_length-le path past) (refl, refl)
+at_break path end (inr slash) = rw (opens path end slash) (refl, refl)
+
+-- One turn of `segment_end`, which reads `path` from `from` on and is at `end`.
+mod _ (path : List ℕ) (from end : ℕ) (ordered : from ≤ end) where
+  found_from : {b : ℕ} → get_elem? path end ≡ some b → get_elem? (drop from path) (end - from) ≡ some b
+  found_from is =
+      let joined : from + (end - from) ≡ end = omega in
+      let whole : drop (end - from) (drop from path) ≡ drop end path =
+        drop-drop (end - from) from path ∙ ap (λ n. drop n path) joined in
+      sym (at_drop (drop from path) (end - from)) ∙ ap (λ it. get_elem? it 0) whole ∙ at_drop path end ∙ is
+
+  pub reads_on : {b : ℕ}
+      → segment (drop from path) ≡ take (end - from) (drop from path) ++ segment (drop end path)
+      → get_elem? path end ≡ some b → b ≢ 47
+      → segment (drop from path) ≡ take (end + 1 - from) (drop from path) ++ segment (drop (end + 1) path)
+  reads_on {b} so_far is other =
+      let longer : end + 1 - from ≡ end - from + 1 = omega in
+      let taken : take (end + 1 - from) (drop from path) ≡ take (end - from) (drop from path) ++ [ b ] =
+        ap (λ n. take n (drop from path)) longer ∙ take_next (drop from path) (end - from) (found_from is) in
+      let ahead : segment (drop end path) ≡ b ∷ segment (drop (end + 1) path) =
+        ap segment (opens path end is) ∙ segment-on b (drop (end + 1) path) other in
+      so_far ∙ ap (λ it. take (end - from) (drop from path) ++ it) ahead
+      ∙ sym (ap (λ it. it ++ segment (drop (end + 1) path)) taken
+        ∙ append_assoc (take (end - from) (drop from path)) [ b ] (segment (drop (end + 1) path)))
+
+  pub reads_past : {b : ℕ} → beyond (drop from path) ≡ beyond (drop end path)
+      → get_elem? path end ≡ some b → b ≢ 47 → beyond (drop from path) ≡ beyond (drop (end + 1) path)
+  reads_past {b} so_far is other =
+      so_far ∙ ap beyond (opens path end is) ∙ beyond-on b (drop (end + 1) path) other

@@ -1,0 +1,31 @@
+//! A route's pattern. The path `/posts/7` matches `Literal("posts"), Param("id")`.
+
+#[derive(Drop)]
+pub enum Segment {
+    Literal(Vec<u8>),
+    Param(Vec<u8>),
+}
+
+fn has_no_slash(word: &[u8]) -> bool
+    ensures { result ≡ specs.has_no_slash word.now }
+{
+    for &b in word {
+        if b == b'/' {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn is_pattern(pattern: &[Segment]) -> bool
+    ensures { result ≡ specs.is_pattern pattern.now }
+{
+    for segment in pattern {
+        if let Segment::Literal(word) = segment {
+            if !has_no_slash(word) {
+                return false;
+            }
+        }
+    }
+    true
+}

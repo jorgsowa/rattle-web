@@ -1,0 +1,84 @@
+//! Ordinary tests, with hostile input.
+
+use crate::{Access, Outcome, Route, Segment, Table};
+
+fn literal(text: &[u8]) -> Segment {
+    Segment::Literal(text.to_vec())
+}
+
+fn param(name: &[u8]) -> Segment {
+    Segment::Param(name.to_vec())
+}
+
+#[partial]
+fn route(method: &[u8], pattern: Vec<Segment>) -> Route {
+    Route::new(method, pattern, Access::Public).unwrap()
+}
+
+#[partial]
+fn table() -> Table {
+    let mut routes = Vec::new();
+    routes.push(route(b"GET", vec![literal(b"")]));
+    routes.push(route(b"GET", vec![literal(b"posts"), param(b"id")]));
+    routes.push(route(b"POST", vec![literal(b"posts")]));
+    match Table::new(routes) {
+        Ok(table) => table,
+        Err(_) => panic!("ambiguous"),
+    }
+}
+
+/// The route's number, or 404 or 405, and the first value.
+#[partial]
+fn ask(method: &[u8], path: &[u8]) -> (usize, Vec<u8>) {
+    match table().dispatch(method, path) {
+        Outcome::Found(i, mut values) => (i, values.pop().unwrap_or(Vec::new())),
+        Outcome::MethodNotAllowed => (405, Vec::new()),
+        Outcome::NotFound => (404, Vec::new()),
+    }
+}
+
+#[test]
+#[partial]
+fn finds_routes() {
+    assert!(ask(b"GET", b"/") == (0, b"".to_vec()));
+    assert!(ask(b"GET", b"/posts/42") == (1, b"42".to_vec()));
+    assert!(ask(b"POST", b"/posts") == (2, b"".to_vec()));
+}
+
+#[test]
+#[partial]
+fn tells_404_from_405() {
+    assert!(ask(b"POST", b"/posts/42").0 == 405);
+    assert!(ask(b"GET", b"/posts").0 == 405);
+    assert!(ask(b"get", b"/").0 == 405);
+    assert!(ask(b"GET", b"/nothing").0 == 404);
+}
+
+#[test]
+#[partial]
+fn refuses_hostile_paths() {
+    for path in [&b""[..], b"posts/1", b"//", b"/posts/", b"/posts//", b"/posts/1/", b"/posts/1/2", b"//posts/1"] {
+        assert!(ask(b"GET", path).0 == 404);
+    }
+}
+
+#[test]
+#[partial]
+fn keeps_odd_values_as_they_are() {
+    assert!(ask(b"GET", b"/posts/..").1 == b"..");
+    assert!(ask(b"GET", b"/posts/%2F\x00\xff").1 == b"%2F\x00\xff");
+}
+
+#[test]
+#[partial]
+fn refuses_ambiguous_tables() {
+    let same_shape = vec![
+        route(b"GET", vec![literal(b"posts"), param(b"id")]),
+        route(b"GET", vec![literal(b"posts"), literal(b"new")]),
+    ];
+    assert!(Table::new(same_shape).is_err());
+    let other_method = vec![route(b"GET", vec![param(b"a")]), route(b"POST", vec![param(b"b")])];
+    assert!(Table::new(other_method).is_ok());
+    let empty_literal = vec![route(b"GET", vec![literal(b"")]), route(b"GET", vec![param(b"b")])];
+    assert!(Table::new(empty_literal).is_ok());
+}

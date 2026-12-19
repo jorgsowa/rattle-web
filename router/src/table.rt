@@ -1,0 +1,118 @@
+//! A table of routes in which no request matches two of them.
+
+use crate::matching::{find, overlaps, same};
+use crate::pattern::{Segment, is_pattern};
+use std::marker::Model;
+
+/// Who may use a route. Each route has to say.
+#[derive(Clone, Copy)]
+pub enum Access {
+    Public,
+    /// Only requests that the application's guard of this number accepts.
+    Guarded(usize),
+}
+
+#[derive(Drop)]
+pub struct Route {
+    method: Vec<u8>,
+    pattern: Vec<Segment>,
+    access: Access,
+    ghost is_pattern: { specs.IsPattern pattern },
+}
+
+impl Route {
+    /// Returns nothing if a literal has a slash.
+    pub fn new(method: &[u8], pattern: Vec<Segment>, access: Access) -> Option<Route>
+        ensures {
+            result
+            ≡ cond (specs.is_pattern pattern)
+              (Some (record { method = method.now; pattern = pattern; access = access })) None
+        }
+    {
+        if is_pattern(&pattern) { Some(Route { method: method.to_vec(), pattern, access }) } else { None }
+    }
+}
+
+impl Model for Route {
+    ghost Value = { specs.Route };
+    ghost Route = { λ method pattern access. record { method = method; pattern = pattern; access = access } };
+}
+
+#[derive(Drop)]
+pub enum Outcome {
+    /// The route's number, and its parameters' values.
+    Found(usize, Vec<Vec<u8>>),
+    MethodNotAllowed,
+    NotFound,
+}
+
+/// The numbers of two routes that some request matches.
+#[derive(Clone, Copy)]
+pub struct Ambiguous {
+    pub first: usize,
+    pub second: usize,
+}
+
+#[derive(Drop)]
+pub struct Table {
+    routes: Vec<Route>,
+    ghost is_table: { specs.IsTable routes },
+}
+
+impl Model for Table {
+    ghost Value = { List specs.Route };
+    ghost Table = { λ routes. routes };
+}
+
+impl Table {
+    /// Refuses routes of which two are ambiguous.
+    pub fn new(routes: Vec<Route>) -> Result<Table, Ambiguous>
+        ensures {
+            elim result [
+            | Ok table ↦ (table ≡ routes) × specs.IsTable routes
+            | Err pair ↦ specs.AreAmbiguous routes pair.first pair.second ]
+        }
+    {
+        let mut second = 0;
+        'outer: while second < routes.len() {
+            let b = &routes[second];
+            let (method, pattern) = (&b.method, &b.pattern);
+            let mut first = 0;
+            'inner: while first < second {
+                let a = &routes[first];
+                if same(&a.method, method) && overlaps(&a.pattern, pattern) {
+                    return Err(Ambiguous { first, second });
+                }
+                first += 1;
+            }
+            second += 1;
+        }
+        Ok(Table { routes })
+    }
+
+    /// What a route declares of who may use it.
+    pub fn access(&self, route: usize) -> Option<Access>
+        ensures { result ≡ specs.access_at self.now route }
+    {
+        if route < self.routes.len() { Some(self.routes[route].access) } else { None }
+    }
+
+    /// Finds the route that takes a request.
+    pub fn dispatch(&self, method: &[u8], path: &[u8]) -> Outcome
+        ensures { (outcome : types.table-Outcome) → (result ≡ outcome) ↔ specs.IsRight self.now method.now path.now outcome }
+    {
+        let mut has_path = false;
+        let mut i = 0;
+        while i < self.routes.len() {
+            let route = &self.routes[i];
+            if let Some(values) = find(&route.pattern, path) {
+                if same(&route.method, method) {
+                    return Outcome::Found(i, values);
+                }
+                has_path = true;
+            }
+            i += 1;
+        }
+        if has_path { Outcome::MethodNotAllowed } else { Outcome::NotFound }
+    }
+}

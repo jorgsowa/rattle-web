@@ -1,0 +1,13 @@
+Refused at: matching-find
+--- a/router/src/matching.rt
++++ b/router/src/matching.rt
+@@ -35,9 +35,6 @@
+                 }
+             }
+             Segment::Param(_) => {
+-                if value.is_empty() {
+-                    return None;
+-                }
+                 found.push(value.to_vec());
+             }
+         }

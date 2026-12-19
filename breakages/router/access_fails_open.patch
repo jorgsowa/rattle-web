@@ -1,0 +1,12 @@
+Refused at: differ only where one has `(some Public)` (expected) and the other has `none` (found)
+--- a/router/src/table.rt
++++ b/router/src/table.rt
+@@ -94,7 +94,7 @@
+     pub fn access(&self, route: usize) -> Option<Access>
+         ensures { result ≡ specs.access_at self.now route }
+     {
+-        if route < self.routes.len() { Some(self.routes[route].access) } else { None }
++        if route < self.routes.len() { Some(self.routes[route].access) } else { Some(Access::Public) }
+     }
+ 
+     /// Finds the route that takes a request.

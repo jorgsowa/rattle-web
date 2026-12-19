@@ -1,0 +1,11 @@
+Refused at: table-impl-Route-new
+--- a/router/src/table.rt
++++ b/router/src/table.rt
+@@ -29,7 +29,7 @@
+               (Some (record { method = method.now; pattern = pattern; access = access })) None
+         }
+     {
+-        if is_pattern(&pattern) { Some(Route { method: method.to_vec(), pattern, access }) } else { None }
++        if !pattern.is_empty() { Some(Route { method: method.to_vec(), pattern, access }) } else { None }
+     }
+ }
