@@ -1,0 +1,24 @@
+[package]
+name = "rattle-web-demo"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+# strip.py writes these.
+[dependencies]
+demo = { path = "build/rust/demo" }
+http = { path = "build/rust/http" }
+kernel = { path = "build/rust/kernel" }
+router = { path = "build/rust/router" }
+
+[workspace]
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = true
+overflow-checks = true

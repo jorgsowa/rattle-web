@@ -1,0 +1,177 @@
+:root {
+  color-scheme: light;
+  --brush: #2b4a33;
+  --brush-light: #45694c;
+  --lichen: #dbe4d0;
+  --paper: #f9fbf5;
+  --horn: #e5b53b;
+  --strike: #c9431f;
+  --ink: #1c3323;
+  --slab: Rockwell, "Rockwell Nova", "Roboto Slab", "DejaVu Serif", "Sitka Small", Georgia, serif;
+  --edge: max(1.25rem, calc((100vw - 72rem) / 2));
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--lichen);
+  color: var(--ink);
+  font: 1.0625rem/1.5 Seravek, "Gill Sans Nova", Ubuntu, Calibri, "DejaVu Sans", source-sans-pro, sans-serif;
+}
+
+h1, h2, h3, #why { font-family: var(--slab); line-height: 1.2; }
+h2 { margin: 0 0 .5rem; font-size: 1.25rem; }
+h3 { margin: 1.25rem 0 .5rem; font-size: 1rem; }
+:focus-visible { outline: 3px solid var(--strike); outline-offset: 2px; }
+
+header {
+  padding: 2rem var(--edge) 1.75rem;
+  background: var(--brush);
+  color: var(--paper);
+}
+
+.intro { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem 1.5rem; }
+.intro p { flex: 1 1 24rem; max-width: 62ch; margin: 0; }
+h1 { margin: 0; font-size: 2.25rem; }
+#source { color: inherit; }
+
+/* Each stage is one segment of a rattlesnake's rattle: two lobes that overlap the next segment. */
+#rattle {
+  display: flex;
+  align-items: center;
+  margin: 1.75rem 0 1.5rem;
+  padding: 0;
+  list-style: none;
+}
+
+#rattle li {
+  --fill: var(--brush);
+  --line: var(--brush-light);
+  position: relative;
+  display: grid;
+  flex: 1;
+  place-items: center;
+  height: 8.5rem;
+  margin-right: -1.1rem;
+  isolation: isolate;
+  color: #b9cdb6;
+  font: 1.25rem/1 var(--slab);
+}
+
+#rattle li:nth-child(1) { z-index: 5; }
+#rattle li:nth-child(2) { z-index: 4; height: 7.8rem; }
+#rattle li:nth-child(3) { z-index: 3; height: 7.1rem; }
+#rattle li:nth-child(4) { z-index: 2; height: 6.4rem; }
+#rattle li:nth-child(5) { z-index: 1; height: 5.7rem; margin-right: 0; }
+
+#rattle li::before, #rattle li::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 46%;
+  border: 3px solid var(--line);
+  border-bottom: 0;
+  border-radius: 2.6rem 2.6rem 1.2rem 1.2rem / 2.6rem 2.6rem 1rem 1rem;
+  background: var(--fill);
+  transition: background-color .15s, border-color .15s;
+}
+
+#rattle li::after {
+  inset: 46% 0 0;
+  border: 3px solid var(--line);
+  border-top: 0;
+  border-radius: 1.2rem 1.2rem 2.6rem 2.6rem / 1rem 1rem 2.6rem 2.6rem;
+}
+
+#rattle [data-state] { --line: var(--brush); color: var(--ink); }
+#rattle [data-state="passed"], #rattle [data-state="answered"] { --fill: var(--horn); }
+#rattle [data-state="waiting"] { --fill: var(--lichen); }
+#rattle [data-state="refused"] { --fill: var(--strike); color: #fff; animation: rattle .36s linear; }
+
+@keyframes rattle {
+  0%, 100% { transform: none; }
+  15%, 45%, 75% { transform: translateY(-5px) rotate(-1.2deg); }
+  30%, 60%, 90% { transform: translateY(5px) rotate(1.2deg); }
+}
+
+.outcome { min-height: 5.5rem; }
+#why { margin: 0 0 .4rem; font-size: 1.6rem; }
+#proved { max-width: 75ch; margin: 0; }
+
+main { padding: 1.5rem var(--edge) 3rem; }
+
+#examples { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1.5rem; }
+
+button {
+  padding: .4rem .8rem;
+  border: 2px solid var(--brush);
+  border-radius: .5rem;
+  background: none;
+  color: var(--brush);
+  font: inherit;
+  cursor: pointer;
+}
+
+button:hover { background: var(--paper); }
+button[aria-pressed="true"] { background: var(--brush); color: var(--paper); }
+
+.bench { display: grid; grid-template: auto 1fr / repeat(2, minmax(0, 1fr)); gap: 1.75rem 1.5rem; }
+.reply { grid-area: 1 / 2 / 3; }
+
+textarea, pre, iframe {
+  display: block;
+  width: 100%;
+  margin: 0;
+  border: 2px solid var(--brush);
+  border-radius: .25rem;
+  background: var(--paper);
+  color: var(--ink);
+}
+
+textarea, pre {
+  padding: .75rem;
+  font: .9375rem/1.5 ui-monospace, "Cascadia Code", "Source Code Pro", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+}
+
+textarea { resize: vertical; }
+pre { min-height: 14rem; max-height: 24rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+iframe { height: 13rem; background: #fff; }
+
+fieldset { display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; margin: .75rem 0 0; padding: 0; border: 0; }
+legend { float: left; padding: 0; }
+input { accent-color: var(--brush); }
+
+.about p { margin: 0 0 .75rem; }
+
+@media (max-width: 44rem) {
+  header { padding-top: 1.25rem; }
+  #rattle { flex-direction: column; margin: 1.25rem 0; }
+  #rattle li, #rattle li:nth-child(n) { flex: none; height: 3.1rem; margin: 0 0 -.4rem; font-size: 1.0625rem; }
+  #rattle li:nth-child(1) { width: 15rem; }
+  #rattle li:nth-child(2) { width: 13.8rem; }
+  #rattle li:nth-child(3) { width: 12.6rem; }
+  #rattle li:nth-child(4) { width: 11.4rem; }
+  #rattle li:nth-child(5) { width: 10.2rem; }
+  #rattle li::before {
+    inset: 0 48% 0 0;
+    border: 3px solid var(--line);
+    border-right: 0;
+    border-radius: 1.5rem .8rem .8rem 1.5rem;
+  }
+  #rattle li::after {
+    inset: 0 0 0 48%;
+    border: 3px solid var(--line);
+    border-left: 0;
+    border-radius: .8rem 1.5rem 1.5rem .8rem;
+  }
+  #why { font-size: 1.3rem; }
+  .outcome { min-height: 9rem; }
+  .bench { grid-template: none / minmax(0, 1fr); }
+  .reply { grid-area: auto; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #rattle li { animation: none !important; }
+  #rattle li::before, #rattle li::after { transition: none; }
+}

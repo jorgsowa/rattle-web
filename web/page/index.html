@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'">
+<title>Rattle web</title>
+<meta name="description" content="A small HTTP core with proved contracts, running in your browser.">
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="main.js"></script>
+</head>
+<body>
+<header>
+  <div class="intro">
+    <h1>Rattle web</h1>
+    <p>A small HTTP core with proved contracts, running in this page. Edit the request, and the reply changes as you type.</p>
+    <a id="source" hidden>Source on GitHub</a>
+  </div>
+  <ol id="rattle" aria-label="Stages of a request">
+    <li>Parser</li>
+    <li>Middleware</li>
+    <li>Router</li>
+    <li>Guard</li>
+    <li>Handler</li>
+  </ol>
+  <div class="outcome">
+    <p id="why" role="status">Loading the demo.</p>
+    <p id="proved"></p>
+  </div>
+</header>
+<main>
+  <div id="examples" role="group" aria-label="Example requests"></div>
+  <div class="bench">
+    <section>
+      <h2><label for="request">Request</label></h2>
+      <textarea id="request" rows="11" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+      <fieldset>
+        <legend>End each line with</legend>
+        <label><input type="radio" name="ending" id="crlf" checked> CR LF</label>
+        <label><input type="radio" name="ending" id="bare"> LF only</label>
+      </fieldset>
+    </section>
+    <section class="reply">
+      <h2>Reply</h2>
+      <pre id="reply" tabindex="0" aria-label="Reply"></pre>
+      <h3>In a browser</h3>
+      <iframe id="view" title="The reply in a browser" sandbox="allow-same-origin allow-forms"></iframe>
+    </section>
+    <section class="about">
+      <h2>What is proved, and what isn’t</h2>
+      <p>The project’s Bazel build proves the contracts of these five stages for x86-64 Linux. This page runs the same source in a different build: a script takes the contracts out, and rustc compiles the rest to WebAssembly. No theorem covers the result.</p>
+      <p>There is no server here, because a web page can’t accept connections. Your requests never leave this page.</p>
+    </section>
+  </div>
+</main>
+</body>
+</html>
