@@ -1,0 +1,23 @@
+Refused at: http/proofs/Sound.antt
+--- a/http/src/request.rt
++++ b/http/src/request.rt
+@@ -128,7 +128,7 @@
+         return Ok(0);
+     }
+     if count > 1 {
+-        return Err(Reason::RepeatedLength);
++        return Ok(0);
+     }
+     if length.is_empty() || !is_number(length) {
+         return Err(Reason::BadLength);
+--- a/http/specs/Parse.antt
++++ b/http/specs/Parse.antt
+@@ -204,7 +204,7 @@
+     cond (not (is_empty value) && all_are is_digit value)
+       (cond (leb (decimal value) max_body) (size_is (decimal value)) (size_fails BodyTooLong))
+       (size_fails BadLength)
+-size_from _ (_ ∷ _ ∷ _) = size_fails RepeatedLength
++size_from _ (_ ∷ _ ∷ _) = size_is 0
+ 
+ -- Every Transfer-Encoding is refused, and there has to be one Host.
+ abbrev pub read_size : (max_body : ℕ) → List Header → Size

@@ -1,0 +1,12 @@
+Refused at: `length (known.lines.headers ++ known.in-Some.field-0 ∷ []) ≤ known.args.limits.now.max_headers`
+--- a/http/src/request.rt
++++ b/http/src/request.rt
+@@ -166,7 +166,7 @@
+         if end == 0 {
+             break;
+         }
+-        if headers.len() == limits.max_headers {
++        if headers.len() > limits.max_headers {
+             return Outcome::Rejected(Reason::TooManyHeaders);
+         }
+         match read_header(&rest[..end]) {

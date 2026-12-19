@@ -1,0 +1,224 @@
+-- One turn of each loop of the parser, in terms of indices.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_drop, drop_next, is_nil, take_next
+from Rattle.http.crate.proofs.Steps use
+    cut-passes, decimal_from-grows, longer_by-at, longer_by-fails, longer_by-later, longer_by-snoc,
+    split-passes, split_after-none, split_after-snoc, split_after-some, trim_back-blank, trim_back-ends
+from Rattle.http.specs.Parse use
+    Header, after_return, cut, cut_at, cut_fails, cut_later, decimal, decimal_from, is_blank, keep_before, same,
+    split, trim_back, trim_front, values_of
+from Rattle.http.specs.Scan use Seen, longer_by, split_after
+from Rattle.http.types use BadLineEnd, LineTooLong, request-Reason as Reason
+from native.Bool use eqb, leb
+from native.List use drop, drop-drop, drop_of_length-le, get_elem?, length, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub wraps : (i end size : ℕ) → i < end → end < size → (i + 1) % size ≡ i + 1
+wraps i end size less fits = grind auto
+
+mod _ {A : Type 0} (list : List A) (from i : ℕ) (ordered : from ≤ i) where
+  pub at_from : {x : A} → get_elem? list i ≡ some x → get_elem? (drop from list) (i - from) ≡ some x
+  at_from is =
+      let joined : from + (i - from) ≡ i = omega in
+      let whole : drop (i - from) (drop from list) ≡ drop i list =
+        drop-drop (i - from) from list ∙ ap (λ n. drop n list) joined in
+      sym (at_drop (drop from list) (i - from)) ∙ ap (λ it. get_elem? it 0) whole ∙ at_drop list i ∙ is
+
+-- ---- Comparing
+
+pub same-unequal : (one other : List ℕ) → (length one ≢ length other) → false ≡ same one other
+same-unequal [] [] is = absurd (is refl)
+same-unequal [] (_ ∷ _) _ = refl
+same-unequal (_ ∷ _) [] _ = refl
+same-unequal (a ∷ one) (b ∷ other) is = grind_qf (same-unequal one other (λ e. is (ap suc e)))
+
+mod _ (one other : List ℕ) (i : ℕ) {a b : ℕ}
+    (at_one : get_elem? one i ≡ some a) (at_other : get_elem? other i ≡ some b) where
+  same-opens :
+      same (drop i one) (drop i other) ≡ eqb a b && same (drop (i + 1) one) (drop (i + 1) other)
+  same-opens = rw (drop_next one i at_one, drop_next other i at_other) refl
+
+  pub same-stops : same one other ≡ same (drop i one) (drop i other) → a ≢ b → false ≡ same one other
+  same-stops so_far differs = grind_qf (so_far, same-opens, differs)
+
+  pub same-next : same one other ≡ same (drop i one) (drop i other) → a ≡ b
+      → same one other ≡ same (drop (i + 1) one) (drop (i + 1) other)
+  same-next so_far equal = grind_qf (so_far, same-opens, equal)
+
+  pub same-gathers : {before after : Bool}
+      → same one other ≡ before && same (drop i one) (drop i other) → after ≡ before && eqb a b
+      → same one other ≡ after && same (drop (i + 1) one) (drop (i + 1) other)
+  same-gathers so_far step = grind_qf (so_far, same-opens, step)
+
+-- ---- Splitting
+
+split-hit : (mark b : ℕ) (rest : List ℕ) → b ≡ mark → split mark (b ∷ rest) ≡ some ([], rest)
+split-hit mark b rest is = grind_qf
+
+mod _ (mark : ℕ) (text : List ℕ) (i : ℕ)
+    (so_far : split mark text ≡ split_after (take i text) (split mark (drop i text))) where
+  pub split-stops : {b : ℕ} → get_elem? text i ≡ some b → b ≡ mark
+      → split mark text ≡ some (take i text, drop (i + 1) text)
+  split-stops {b} at is =
+      so_far
+      ∙ ap (λ it. split_after (take i text) it)
+        (ap (split mark) (drop_next text i at) ∙ split-hit mark b (drop (i + 1) text) is)
+      ∙ split_after-some (take i text) [] (drop (i + 1) text)
+      ∙ ap (λ it. some (it, drop (i + 1) text)) (append-nil (take i text))
+
+  pub split-next : {b : ℕ} → get_elem? text i ≡ some b → b ≢ mark
+      → split mark text ≡ split_after (take (i + 1) text) (split mark (drop (i + 1) text))
+  split-next {b} at other =
+      so_far
+      ∙ ap (λ it. split_after (take i text) it)
+        (ap (split mark) (drop_next text i at) ∙ split-passes mark b (drop (i + 1) text) other)
+      ∙ sym (ap (λ it. split_after it (split mark (drop (i + 1) text))) (take_next text i at)
+        ∙ split_after-snoc (take i text) b (split mark (drop (i + 1) text)))
+
+  pub split-ends : length text ≤ i → split mark text ≡ none
+  split-ends past =
+      so_far ∙ ap (λ it. split_after (take i text) (split mark it)) (drop_of_length-le text past)
+      ∙ split_after-none (take i text)
+
+-- ---- Cutting a line
+
+cut-nothing : (room : ℕ) → cut room [] ≡ cut_later
+cut-nothing zero = refl
+cut-nothing (suc _) = refl
+
+cut-return : (room : ℕ) (rest : List ℕ) → cut room (13 ∷ rest) ≡ after_return rest
+cut-return zero rest = refl
+cut-return (suc _) rest = refl
+
+cut-feed : (room : ℕ) (rest : List ℕ) → cut room (10 ∷ rest) ≡ cut_fails BadLineEnd
+cut-feed zero rest = refl
+cut-feed (suc _) rest = refl
+
+cut-full : (b : ℕ) (rest : List ℕ) → b ≢ 13 → b ≢ 10 → cut 0 (b ∷ rest) ≡ cut_fails LineTooLong
+cut-full b rest not_cr not_lf = grind_qf
+
+return-other : (b : ℕ) (rest : List ℕ) → b ≢ 10 → after_return (b ∷ rest) ≡ cut_fails BadLineEnd
+return-other b rest other = grind_qf
+
+mod _ (room : ℕ) (input : List ℕ) (i : ℕ)
+    (so_far : cut room input ≡ longer_by (take i input) (cut (room - i) (drop i input))) where
+  pub cut-ends : length input ≤ i → cut room input ≡ cut_later
+  cut-ends past =
+      so_far
+      ∙ ap (longer_by (take i input)) (ap (cut (room - i)) (drop_of_length-le input past) ∙ cut-nothing (room - i))
+      ∙ longer_by-later (take i input)
+
+  mod _ {b : ℕ} (at : get_elem? input i ≡ some b) where
+    returned : b ≡ 13 → cut room input ≡ longer_by (take i input) (after_return (drop (i + 1) input))
+    returned is =
+        so_far
+        ∙ ap (longer_by (take i input))
+          (ap (cut (room - i)) (drop_next input i (at ∙ ap some is)) ∙ cut-return (room - i) (drop (i + 1) input))
+
+    pub cut-return_last : b ≡ 13 → i + 1 ≡ length input → cut room input ≡ cut_later
+    cut-return_last is last =
+        returned is
+        ∙ ap (λ it. longer_by (take i input) (after_return it)) (drop_of_length-le input omega)
+        ∙ longer_by-later (take i input)
+
+    pub cut-return_feed : b ≡ 13 → get_elem? input (i + 1) ≡ some 10
+        → cut room input ≡ cut_at (take i input) (drop (i + 2) input)
+    cut-return_feed is next =
+        let two : i + 1 + 1 ≡ i + 2 = omega in
+        returned is
+        ∙ ap (λ it. longer_by (take i input) (after_return it))
+          (drop_next input (i + 1) next ∙ ap (λ n. 10 ∷ drop n input) two)
+        ∙ longer_by-at (take i input) [] (drop (i + 2) input)
+        ∙ ap (λ it. cut_at it (drop (i + 2) input)) (append-nil (take i input))
+
+    pub cut-return_other : {c : ℕ} → b ≡ 13 → get_elem? input (i + 1) ≡ some c → c ≢ 10
+        → cut room input ≡ cut_fails BadLineEnd
+    cut-return_other {c} is next other =
+        returned is
+        ∙ ap (longer_by (take i input))
+          (ap after_return (drop_next input (i + 1) next) ∙ return-other c (drop (i + 1 + 1) input) other)
+        ∙ longer_by-fails (take i input) BadLineEnd
+
+    pub cut-feed_alone : b ≡ 10 → cut room input ≡ cut_fails BadLineEnd
+    cut-feed_alone is =
+        so_far
+        ∙ ap (longer_by (take i input))
+          (ap (cut (room - i)) (drop_next input i (at ∙ ap some is)) ∙ cut-feed (room - i) (drop (i + 1) input))
+        ∙ longer_by-fails (take i input) BadLineEnd
+
+    pub cut-too_long : b ≢ 13 → b ≢ 10 → i ≡ room → cut room input ≡ cut_fails LineTooLong
+    cut-too_long not_cr not_lf is =
+        let none_left : room - i ≡ 0 = omega in
+        so_far
+        ∙ ap (longer_by (take i input))
+          (ap (cut (room - i)) (drop_next input i at) ∙ ap (λ n. cut n (b ∷ drop (i + 1) input)) none_left
+            ∙ cut-full b (drop (i + 1) input) not_cr not_lf)
+        ∙ longer_by-fails (take i input) LineTooLong
+
+    pub cut-next : b ≢ 13 → b ≢ 10 → i ≤ room → i ≢ room
+        → cut room input ≡ longer_by (take (i + 1) input) (cut (room - (i + 1)) (drop (i + 1) input))
+    cut-next not_cr not_lf roomy more =
+        let left : room - i ≡ suc (room - (i + 1)) = omega in
+        let rest = drop (i + 1) input in
+        so_far
+        ∙ ap (longer_by (take i input))
+          (ap (cut (room - i)) (drop_next input i at) ∙ ap (λ n. cut n (b ∷ rest)) left
+            ∙ cut-passes (room - (i + 1)) b rest not_cr not_lf)
+        ∙ sym (ap (λ it. longer_by it (cut (room - (i + 1)) rest)) (take_next input i at)
+          ∙ longer_by-snoc (take i input) b (cut (room - (i + 1)) rest))
+
+-- ---- Trimming
+
+pub front-next : (text : List ℕ) (i : ℕ) {b : ℕ}
+    → get_elem? text i ≡ some b → is_blank b ≡ true
+    → trim_front (drop i text) ≡ trim_front (drop (i + 1) text)
+front-next text i at blank = rw (drop_next text i at, blank) refl
+
+pub front-stops : (text : List ℕ) (i : ℕ) {b : ℕ}
+    → get_elem? text i ≡ some b → is_blank b ≡ false → trim_front (drop i text) ≡ drop i text
+front-stops text i at solid = rw (drop_next text i at, solid) refl
+
+pub front-ends : (text : List ℕ) (i : ℕ) → length text ≤ i → trim_front (drop i text) ≡ drop i text
+front-ends text i past = rw (drop_of_length-le text past) refl
+
+mod _ (rest : List ℕ) (n : ℕ) {b : ℕ} (at : get_elem? rest n ≡ some b) where
+  pub back-next : is_blank b ≡ true → trim_back (take (n + 1) rest) ≡ trim_back (take n rest)
+  back-next blank = ap trim_back (take_next rest n at) ∙ trim_back-blank (take n rest) b blank
+
+  pub back-stops : is_blank b ≡ false → trim_back (take (n + 1) rest) ≡ take (n + 1) rest
+  back-stops solid = rw (take_next rest n at) (trim_back-ends (take n rest) b solid)
+
+-- ---- Looking up
+
+pub seen-hit : (name : List ℕ) (headers left rest : List Header) (other value : List ℕ) (count : ℕ) {last : List ℕ}
+    → Seen name headers left count last → left ≡ (other, value) ∷ rest → same other name ≡ true
+    → Seen name headers rest (count + 1) value
+seen-hit name headers left rest other value count (seen, so_far, counted, fits, _) steps hit =
+    let more : values_of name left ≡ value ∷ values_of name rest = rw (steps, hit) refl in
+    let shorter : length left ≡ length rest + 1 = rw steps omega in
+    (seen ++ [ value ],
+      so_far ∙ ap (λ it. seen ++ it) more ∙ sym (append_assoc seen [ value ] (values_of name rest)),
+      grind auto, omega,
+      λ one. let nothing : seen ≡ [] = is_nil seen omega in rw nothing refl)
+
+pub seen-miss : (name : List ℕ) (headers left rest : List Header) (other value : List ℕ) (count : ℕ) {last : List ℕ}
+    → Seen name headers left count last → left ≡ (other, value) ∷ rest → same other name ≡ false
+    → Seen name headers rest count last
+seen-miss name headers left rest other value count (seen, so_far, counted, fits, only_one) steps miss =
+    let more : values_of name left ≡ values_of name rest = rw (steps, miss) refl in
+    let shorter : length left ≡ length rest + 1 = rw steps omega in
+    (seen, so_far ∙ ap (λ it. seen ++ it) more, counted, omega, only_one)
+
+-- ---- Numbers
+
+pub too_large : (digits rest : List ℕ) (total max : ℕ)
+    → decimal digits ≡ decimal_from total rest → max < total → leb (decimal digits) max ≡ false
+too_large digits rest total max so_far large =
+    let more = decimal_from-grows total rest in
+    let past : max < decimal digits = omega in
+    grind_qf only past

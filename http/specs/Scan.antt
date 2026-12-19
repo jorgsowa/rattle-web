@@ -1,0 +1,42 @@
+-- What the parser's private functions return. No public contract rests on this file.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.http.specs.Parse use
+    Cut, Head, Header, cut, cut_at, cut_fails, cut_later, keep_before, one_longer, one_more_header, split,
+    values_of
+from Rattle.http.types use At, Fails, Later, line-Cut as Found
+from native.List use drop, length, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub IsCut : (room : ℕ) (input : List ℕ) → Found → Type 0
+IsCut room input (At n) =
+    (n + 2 ≤ length input) × (cut room input ≡ cut_at (take n input) (drop (n + 2) input))
+IsCut room input Later = cut room input ≡ cut_later
+IsCut room input (Fails reason) = cut room input ≡ cut_fails reason
+
+abbrev pub IsSplit : (mark : ℕ) (text : List ℕ) → Option ℕ → Type 0
+IsSplit mark text none = split mark text ≡ none
+IsSplit mark text (some n) =
+    (n < length text) × (split mark text ≡ some (take n text, drop (n + 1) text))
+
+-- What the parser's loops say of the whole input, from what they know of its rest.
+abbrev pub longer_by : (front : List ℕ) → Cut → Cut
+longer_by [] it = it
+longer_by (b ∷ front) it = one_longer b (longer_by front it)
+
+abbrev pub split_after : (front : List ℕ) → Option (List ℕ × List ℕ) → Option (List ℕ × List ℕ)
+split_after [] it = it
+split_after (b ∷ front) it = keep_before b (split_after front it)
+
+abbrev pub after_headers : (earlier : List Header) → Head → Head
+after_headers [] it = it
+after_headers (header ∷ earlier) it = one_more_header header (after_headers earlier it)
+
+-- The values that `look_up` has seen before it reaches the headers that are `left`.
+abbrev pub Seen : (name : List ℕ) → (headers left : List Header) → (count : ℕ) → (last : List ℕ) → Type 0
+Seen name headers left count last =
+    (seen : List (List ℕ))
+    × (values_of name headers ≡ seen ++ values_of name left)
+    × (count ≡ length seen) × (count + length left ≤ length headers)
+    × (count ≡ 1 → seen ≡ [ last ])

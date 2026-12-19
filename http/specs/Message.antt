@@ -1,0 +1,58 @@
+-- What an accepted request looks like on the wire, said without a parser.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
+from Rattle.http.specs.Parse use
+    Header, all_are, decimal, is_digit, is_empty, is_target, is_token, is_value_byte, lower, trim,
+    values_of
+from Rattle.http.types use request-Limits as Limits, request-Request as Request
+from native.List use length
+from std.Bool use false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+from text.TextBytes use bytes
+
+abbrev pub crlf : List ℕ
+crlf = [ 13, 10 ]
+
+-- Each header's name and value as they are sent, before any trimming.
+abbrev pub header_lines : List (List ℕ × List ℕ) → List ℕ
+header_lines [] = []
+header_lines ((name, value) ∷ rest) = name ++ bytes ":" ++ value ++ crlf ++ header_lines rest
+
+abbrev pub message_bytes :
+    (method target : List ℕ) (sent : List (List ℕ × List ℕ)) (body : List ℕ) → List ℕ
+message_bytes method target sent body =
+    method ++ bytes " " ++ target ++ bytes " HTTP/1.1" ++ crlf ++ header_lines sent ++ crlf ++ body
+
+-- A name is a token, so it has no blank, colon, CR or LF, and it starts the line. A value has no CR or LF.
+abbrev pub IsHeader : (max_line : ℕ) → (name value : List ℕ) → Header → Type 0
+IsHeader max_line name value header =
+    (is_token name ≡ true) × (all_are is_value_byte value ≡ true)
+    × (length name + 1 + length value ≤ max_line) × (header ≡ (lower name, trim value))
+
+abbrev pub AreHeaders : (max_line : ℕ) → (sent : List (List ℕ × List ℕ)) → List Header → Type 0
+AreHeaders _ [] [] = Unit
+AreHeaders _ [] (_ ∷ _) = ⊥
+AreHeaders _ (_ ∷ _) [] = ⊥
+AreHeaders max_line ((name, value) ∷ sent) (header ∷ headers) =
+    IsHeader max_line name value header × AreHeaders max_line sent headers
+
+-- At most one Content-Length, which is the body's length. With none, there is no body.
+abbrev pub HasLength : List Header → (body : List ℕ) → Type 0
+HasLength headers body =
+    ((values_of (bytes "content-length") headers ≡ []) × (body ≡ []))
+    ⊎ ((digits : List ℕ) × (values_of (bytes "content-length") headers ≡ [ digits ])
+        × (is_empty digits ≡ false) × (all_are is_digit digits ≡ true) × (decimal digits ≡ length body))
+
+abbrev pub IsMessage : Limits → Request → (text : List ℕ) → Type 0
+IsMessage limits request text =
+    (sent : List (List ℕ × List ℕ))
+    × (text ≡ message_bytes request.method request.target sent request.body)
+    × (is_token request.method ≡ true) × (is_target request.target ≡ true)
+    × AreHeaders limits.max_line sent request.headers
+    × (values_of (bytes "transfer-encoding") request.headers ≡ [])
+    × (length (values_of (bytes "host") request.headers) ≡ 1)
+    × HasLength request.headers request.body
+    × (length request.method + length request.target + 10 ≤ limits.max_line)
+    × (length request.headers ≤ limits.max_headers)
+    × (length request.body ≤ limits.max_body)

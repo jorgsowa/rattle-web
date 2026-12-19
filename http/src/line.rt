@@ -1,0 +1,51 @@
+//! Lines, and the parts of one.
+
+use crate::request::Reason;
+
+/// Where a line of the input ends, if it does.
+#[derive(Clone, Copy)]
+pub enum Cut {
+    /// The line's length. A CR and an LF follow it.
+    At(usize),
+    Later,
+    Fails(Reason),
+}
+
+/// Cuts a line of at most `room` bytes off the front.
+pub fn cut(input: &[u8], room: usize) -> Cut
+    ensures { specs.IsCut room input.now result }
+{
+    let mut i = 0;
+    while i < input.len() {
+        let b = input[i];
+        if b == b'\r' {
+            if i + 1 == input.len() {
+                return Cut::Later;
+            }
+            if input[i + 1] == b'\n' {
+                return Cut::At(i);
+            }
+            return Cut::Fails(Reason::BadLineEnd);
+        }
+        if b == b'\n' {
+            return Cut::Fails(Reason::BadLineEnd);
+        }
+        if i == room {
+            return Cut::Fails(Reason::LineTooLong);
+        }
+        i += 1;
+    }
+    Cut::Later
+}
+
+/// Where the first `mark` is.
+pub fn find(text: &[u8], mark: u8) -> Option<usize>
+    ensures { specs.IsSplit mark text.now result }
+{
+    for i in 0..text.len() {
+        if text[i] == mark {
+            return Some(i);
+        }
+    }
+    None
+}

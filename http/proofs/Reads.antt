@@ -1,0 +1,150 @@
+-- What the parser knows of the whole input at each place where it returns.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.http.crate.proofs.Bounded use parse-bounded
+from Rattle.http.crate.proofs.Sound use parse-sound
+from Rattle.http.crate.proofs.Stable use parse-stable
+from Rattle.http.crate.proofs.Steps use
+    after_headers-fails, after_headers-is, after_headers-later, after_headers-snoc
+from Rattle.http.specs.Message use IsMessage
+from Rattle.http.specs.Parse use
+    Head, Header, Size, cut, cut_at, cut_fails, cut_later, head_fails, head_is, header_then, headers_after,
+    input_limit, parse, read_header, read_headers, read_size, size_is, with_body, with_head
+from Rattle.http.specs.Scan use after_headers
+from Rattle.http.types use
+    BadHeader, Complete, Incomplete, request-Limits as Limits, request-Outcome as Outcome,
+    request-Reason as Reason, Rejected, request-Request as Request, TooManyHeaders
+from native.Bool use leb
+from native.List use drop, drop-drop, length, length-drop, take
+from std.Bool use false, true
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+mod _ (limits : Limits) (input : List ℕ) (result : Outcome) (same : result ≡ parse limits input) where
+  pub bounded-from : result ≡ Incomplete → length input < input_limit limits
+  bounded-from is = parse-bounded limits input (sym same ∙ is)
+
+  pub stable-from : (more : List ℕ) → result ≢ Incomplete → parse limits (input ++ more) ≡ result
+  stable-from more answered = parse-stable limits input more (λ is. answered (same ∙ is)) ∙ sym same
+
+  pub message-from : (request : Request) (used : ℕ) → result ≡ Complete request used
+      → IsMessage limits request (take used input)
+  message-from request used is = parse-sound limits input request used (sym same ∙ is)
+
+first_of : (n : ℕ) (text : List ℕ) → n ≢ 0 → n + 2 ≤ length text
+    → (b : ℕ) × (line : List ℕ) × (take n text ≡ b ∷ line)
+first_of zero text some_line _ = absurd (some_line refl)
+first_of (suc n) [] _ fits = absurd omega
+first_of (suc n) (b ∷ text) _ _ = (b, take n text, refl)
+
+-- The parser has read `headers`, and the next line starts at `at`.
+mod _ (limits : Limits) (input method target : List ℕ) (headers : List Header) (at : ℕ)
+    (so_far : parse limits input
+      ≡ with_head limits input method target
+        (after_headers headers
+          (read_headers limits.max_line (limits.max_headers - length headers) (drop at input)))) where
+  reads : {it : Head}
+      → read_headers limits.max_line (limits.max_headers - length headers) (drop at input) ≡ it
+      → parse limits input ≡ with_head limits input method target (after_headers headers it)
+  reads is = so_far ∙ ap (λ it. with_head limits input method target (after_headers headers it)) is
+
+  pub lines-later : cut limits.max_line (drop at input) ≡ cut_later → Incomplete ≡ parse limits input
+  lines-later is =
+      sym (reads (ap (headers_after limits.max_line (limits.max_headers - length headers)) is)
+        ∙ ap (with_head limits input method target) (after_headers-later headers))
+
+  pub lines-fails : {reason : Reason} → cut limits.max_line (drop at input) ≡ cut_fails reason
+      → Rejected reason ≡ parse limits input
+  lines-fails {reason} is =
+      sym (reads (ap (headers_after limits.max_line (limits.max_headers - length headers)) is)
+        ∙ ap (with_head limits input method target) (after_headers-fails headers reason))
+
+  mod _ {n : ℕ} (fits : n + 2 ≤ length (drop at input))
+      (is : cut limits.max_line (drop at input)
+        ≡ cut_at (take n (drop at input)) (drop (n + 2) (drop at input))) where
+    later : List ℕ
+    later = drop (n + 2) (drop at input)
+
+    pub lines-end : {size : Size} → n ≡ 0 → read_size limits.max_body headers ≡ size
+        → parse limits input ≡ with_body input method target headers (drop (at + (n + 2)) input) size
+    unfolding later
+    lines-end {size} empty sized =
+        let ended : read_headers limits.max_line (limits.max_headers - length headers) (drop at input)
+            ≡ head_is [] later =
+          ap (headers_after limits.max_line (limits.max_headers - length headers))
+            (is ∙ ap (λ m. cut_at (take m (drop at input)) later) empty) in
+        reads ended
+        ∙ ap (with_head limits input method target)
+          (after_headers-is headers [] later ∙ ap (λ it. head_is it later) (append-nil headers))
+        ∙ ap (with_body input method target headers later) sized
+        ∙ ap (λ it. with_body input method target headers it size) (drop-drop (n + 2) at input)
+
+    pub too_many : n ≢ 0 → length headers ≡ limits.max_headers → Rejected TooManyHeaders ≡ parse limits input
+    unfolding later
+    too_many some_line full =
+        let (b, line, first) = first_of n (drop at input) some_line fits in
+        let none_left : limits.max_headers - length headers ≡ 0 = omega in
+        let refused : read_headers limits.max_line (limits.max_headers - length headers) (drop at input)
+            ≡ head_fails TooManyHeaders =
+          ap (λ left. headers_after limits.max_line left (cut limits.max_line (drop at input))) none_left
+          ∙ ap (headers_after limits.max_line 0) (is ∙ ap (λ it. cut_at it later) first) in
+        sym (reads refused
+          ∙ ap (with_head limits input method target) (after_headers-fails headers TooManyHeaders))
+
+    mod _ (some_line : n ≢ 0) (counted : length headers ≤ limits.max_headers)
+        (room : length headers ≢ limits.max_headers) where
+      reads_one : read_headers limits.max_line (limits.max_headers - length headers) (drop at input)
+          ≡ header_then (read_header (take n (drop at input)))
+            (read_headers limits.max_line (limits.max_headers - (length headers + 1)) later)
+      unfolding later
+      reads_one =
+          let (b, line, first) = first_of n (drop at input) some_line fits in
+          let left = limits.max_headers - (length headers + 1) in
+          let one_left : limits.max_headers - length headers ≡ suc left = omega in
+          ap (λ left. headers_after limits.max_line left (cut limits.max_line (drop at input))) one_left
+          ∙ ap (headers_after limits.max_line (suc left)) (is ∙ ap (λ it. cut_at it later) first)
+          ∙ ap (λ it. header_then (read_header it) (read_headers limits.max_line left later)) (sym first)
+
+      pub bad_header : read_header (take n (drop at input)) ≡ none → Rejected BadHeader ≡ parse limits input
+      bad_header bad =
+          let left = limits.max_headers - (length headers + 1) in
+          sym (reads (reads_one ∙ ap (λ it. header_then it (read_headers limits.max_line left later)) bad)
+            ∙ ap (with_head limits input method target) (after_headers-fails headers BadHeader))
+
+      pub one_more : {header : Header} → read_header (take n (drop at input)) ≡ some header
+          → parse limits input
+            ≡ with_head limits input method target
+              (after_headers (headers ++ [ header ])
+                (read_headers limits.max_line (limits.max_headers - length (headers ++ [ header ]))
+                  (drop (at + (n + 2)) input)))
+      unfolding later
+      one_more {header} good =
+          let left = limits.max_headers - (length headers + 1) in
+          let longer : length (headers ++ [ header ]) ≡ length headers + 1 = grind auto in
+          rw (longer, sym (drop-drop (n + 2) at input))
+            (reads (reads_one ∙ ap (λ it. header_then it (read_headers limits.max_line left later)) good)
+              ∙ sym (ap (with_head limits input method target)
+                (after_headers-snoc headers header (read_headers limits.max_line left later))))
+
+-- The head ends at `after`, and asks for a body of `size` bytes.
+mod _ (limits : Limits) (input method target : List ℕ) (headers : List Header) (after size : ℕ)
+    (so_far : parse limits input ≡ with_body input method target headers (drop after input) (size_is size)) where
+  pub body-short : length input - after < size → Incomplete ≡ parse limits input
+  body-short short =
+      let left = length-drop after input in
+      let refused : leb size (length (drop after input)) ≡ false = grind_qf (left, short) in
+      sym (so_far ∙ rw refused refl)
+
+  pub body-whole : after ≤ length input → size ≤ length input - after
+      → Complete
+          (record { method = method; target = target; headers = headers; body = take size (drop after input) })
+          (after + size)
+        ≡ parse limits input
+  body-whole inside whole =
+      let left = length-drop after input in
+      let beyond = length-drop size (drop after input) in
+      let taken : leb size (length (drop after input)) ≡ true = grind_qf (left, whole) in
+      let used : length input - length (drop size (drop after input)) ≡ after + size = omega in
+      sym (so_far ∙ rw (taken, used) refl)

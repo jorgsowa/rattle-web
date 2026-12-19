@@ -1,0 +1,144 @@
+-- The reference parser waits for more input only while the input is short.
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.http.crate.proofs.Sound use cut-sound, read_size-small
+from Rattle.http.specs.Parse use
+    Cut, Head, Header, Size, Start, after_return, cut, cut_at, cut_fails, cut_later, head_fails,
+    head_is, head_later, header_then, headers_after, input_limit, one_longer, parse, read_header,
+    read_headers, read_size, read_start, size_fails, size_is, start_fails, starts, with_body,
+    with_head, with_line, with_start
+from Rattle.http.types use Incomplete, request-Limits as Limits
+from native.Bool use eqb, leb
+from native.List use length, length-append
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+bool_cases : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+bool_cases true = inl refl
+bool_cases false = inr refl
+
+return-later : (input : List ℕ) → after_return input ≡ cut_later → length input ≡ 0
+return-later [] _ = refl
+return-later (b ∷ input) is =
+    elim (bool_cases (eqb b 10)) [
+    | inl lf ↦ let found = rw lf at is in absurd cc
+    | inr other ↦ let fails = rw other at is in absurd cc ]
+
+longer-later : (b : ℕ) (it : Cut) → one_longer b it ≡ cut_later → it ≡ cut_later
+longer-later b cut_later _ = refl
+longer-later b (cut_at _ _) is = absurd cc
+longer-later b (cut_fails _) is = absurd cc
+
+-- A line that isn't over yet is no longer than its room, and perhaps a CR.
+cut-waits : (room : ℕ) (input : List ℕ) → cut room input ≡ cut_later → length input ≤ room + 1
+cut-waits room [] _ = omega
+cut-waits zero (b ∷ input) is =
+    elim (bool_cases (eqb b 13)) [
+    | inl cr ↦ omega (return-later input (rw cr at is))
+    | inr other ↦ let fails = rw other at is in absurd cc ]
+cut-waits (suc room) (b ∷ input) is =
+    elim (bool_cases (eqb b 13)) [
+    | inl cr ↦ omega (return-later input (rw cr at is))
+    | inr not_cr ↦ elim (bool_cases (eqb b 10)) [
+      | inl bare ↦ let fails = rw (not_cr, bare) at is in absurd cc
+      | inr not_lf ↦ omega (cut-waits room input (longer-later b (cut room input) (rw (not_cr, not_lf) at is))) ] ]
+
+cut-size : (room : ℕ) (input line rest : List ℕ)
+    → cut room input ≡ cut_at line rest → length input ≤ room + 2 + length rest
+cut-size room input line rest is =
+    let (text, fits) = cut-sound room input line rest is in
+    omega (ap length text, length-append line (13 ∷ 10 ∷ rest), fits)
+
+then-later : (header : Option Header) (it : Head) → header_then header it ≡ head_later → it ≡ head_later
+then-later none it is = absurd cc
+then-later (some _) head_later _ = refl
+then-later (some _) (head_is _ _) is = absurd cc
+then-later (some _) (head_fails _) is = absurd cc
+
+then-is : (header : Option Header) (it : Head) (headers : List Header) (rest : List ℕ)
+    → header_then header it ≡ head_is headers rest
+    → (others : List Header) × (it ≡ head_is others rest)
+then-is none it headers rest is = absurd cc
+then-is (some _) (head_is others after) headers rest is = (others, cc)
+then-is (some _) head_later headers rest is = absurd cc
+then-is (some _) (head_fails _) headers rest is = absurd cc
+
+one_more : (left m : ℕ) → (suc left + 1) * m ≡ (left + 1) * m + m
+one_more left m = omega
+
+at_least_one : (left m : ℕ) → m ≤ (left + 1) * m
+at_least_one zero m = omega
+at_least_one (suc left) m = omega (one_more left m)
+
+headers-wait : (max_line left : ℕ) (input : List ℕ) (it : Cut)
+    → cut max_line input ≡ it → headers_after max_line left it ≡ head_later
+    → length input < (left + 1) * (max_line + 2)
+headers-wait max_line left input cut_later cut_is _ =
+    omega (cut-waits max_line input cut_is, at_least_one left (max_line + 2))
+headers-wait max_line left input (cut_fails _) _ is = absurd cc
+headers-wait max_line left input (cut_at [] after) _ is = absurd cc
+headers-wait max_line zero input (cut_at (_ ∷ _) after) _ is = absurd cc
+headers-wait max_line (suc left) input (cut_at (b ∷ line) after) cut_is is =
+    let later = then-later (read_header (b ∷ line)) (headers_after max_line left (cut max_line after)) is in
+    omega (headers-wait max_line left after (cut max_line after) refl later,
+      cut-size max_line input (b ∷ line) after cut_is, one_more left (max_line + 2))
+
+headers-size : (max_line left : ℕ) (input : List ℕ) (it : Cut) (headers : List Header) (rest : List ℕ)
+    → cut max_line input ≡ it → headers_after max_line left it ≡ head_is headers rest
+    → length input ≤ (left + 1) * (max_line + 2) + length rest
+headers-size max_line left input cut_later headers rest _ is = absurd cc
+headers-size max_line left input (cut_fails _) headers rest _ is = absurd cc
+headers-size max_line left input (cut_at [] after) headers rest cut_is is =
+    let same_rest : after ≡ rest = cc in
+    omega (cut-size max_line input [] after cut_is, at_least_one left (max_line + 2), ap length same_rest)
+headers-size max_line zero input (cut_at (_ ∷ _) after) headers rest _ is = absurd cc
+headers-size max_line (suc left) input (cut_at (b ∷ line) after) headers rest cut_is is =
+    let (others, later) = then-is (read_header (b ∷ line)) (headers_after max_line left (cut max_line after)) headers rest is in
+    omega (headers-size max_line left after (cut max_line after) others rest refl later,
+      cut-size max_line input (b ∷ line) after cut_is, one_more left (max_line + 2))
+
+body-waits : (limits : Limits) (input method target : List ℕ) (headers : List Header) (rest : List ℕ) (it : Size)
+    → read_size limits.max_body headers ≡ it
+    → with_body input method target headers rest it ≡ Incomplete → length rest < limits.max_body
+body-waits limits input method target headers rest (size_fails _) _ is = absurd cc
+body-waits limits input method target headers rest (size_is size) size_at is =
+    elim (bool_cases (leb size (length rest))) [
+    | inl enough ↦ let done = rw enough at is in absurd cc
+    | inr short ↦
+        let small : size ≤ limits.max_body = read_size-small limits.max_body headers size size_at in
+        let less : length rest < size = grind_qf in
+        omega ]
+
+head-waits : (limits : Limits) (input method target rest : List ℕ) (it : Head)
+    → read_headers limits.max_line limits.max_headers rest ≡ it
+    → with_head limits input method target it ≡ Incomplete
+    → length rest < (limits.max_headers + 1) * (limits.max_line + 2) + limits.max_body
+head-waits limits input method target rest head_later head_at _ =
+    omega (headers-wait limits.max_line limits.max_headers rest (cut limits.max_line rest) refl head_at)
+head-waits limits input method target rest (head_fails _) _ is = absurd cc
+head-waits limits input method target rest (head_is headers later) head_at is =
+    omega (headers-size limits.max_line limits.max_headers rest (cut limits.max_line rest) headers later refl head_at,
+      body-waits limits input method target headers later (read_size limits.max_body headers) refl is)
+
+start-waits : (limits : Limits) (input rest : List ℕ) (it : Start)
+    → with_start limits input rest it ≡ Incomplete
+    → length rest < (limits.max_headers + 1) * (limits.max_line + 2) + limits.max_body
+start-waits limits input rest (start_fails _) is = absurd cc
+start-waits limits input rest (starts method target) is =
+    head-waits limits input method target rest (read_headers limits.max_line limits.max_headers rest) refl is
+
+line-waits : (limits : Limits) (input : List ℕ) (it : Cut)
+    → cut limits.max_line input ≡ it → with_line limits input it ≡ Incomplete
+    → length input < input_limit limits
+line-waits limits input cut_later cut_is _ =
+    omega (cut-waits limits.max_line input cut_is, at_least_one (limits.max_headers + 1) (limits.max_line + 2))
+line-waits limits input (cut_fails _) _ is = absurd cc
+line-waits limits input (cut_at line rest) cut_is is =
+    omega (start-waits limits input rest (read_start line) is, cut-size limits.max_line input line rest cut_is,
+      one_more limits.max_headers (limits.max_line + 2))
+
+pub parse-bounded : (limits : Limits) (input : List ℕ)
+    → parse limits input ≡ Incomplete → length input < input_limit limits
+parse-bounded limits input is = line-waits limits input (cut limits.max_line input) refl is

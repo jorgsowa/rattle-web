@@ -1,0 +1,13 @@
+Refused at: line-cut
+--- a/http/src/line.rt
++++ b/http/src/line.rt
+@@ -27,9 +27,6 @@
+             }
+             return Cut::Fails(Reason::BadLineEnd);
+         }
+-        if b == b'\n' {
+-            return Cut::Fails(Reason::BadLineEnd);
+-        }
+         if i == room {
+             return Cut::Fails(Reason::LineTooLong);
+         }

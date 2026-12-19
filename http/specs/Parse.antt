@@ -1,0 +1,245 @@
+-- The reference parser for an HTTP/1.1 request. It reads its input from front to back, once,
+-- and stops at the first fault.
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌
+from Rattle.http.types use
+    BadHeader, BadHost, BadLength, BadLineEnd, BadRequestLine, BadVersion, BodyTooLong, Complete,
+    Incomplete, request-Limits as Limits, LineTooLong, request-Outcome as Outcome,
+    request-Reason as Reason, Rejected, RepeatedLength, TooManyHeaders, TransferEncoding
+from native.Bool use eqb, leb
+from native.List use drop, length, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from text.TextBytes use bytes
+
+-- An input of this length or more is never incomplete, so nobody has to hold more than this.
+abbrev pub input_limit : Limits → ℕ
+input_limit limits = (limits.max_headers + 2) * (limits.max_line + 2) + limits.max_body
+
+-- ---- Bytes
+
+abbrev pub within : (low high b : ℕ) → Bool
+within low high b = leb low b && leb b high
+
+abbrev pub is_one_of : List ℕ → (b : ℕ) → Bool
+is_one_of [] _ = false
+is_one_of (first ∷ rest) b = eqb b first || is_one_of rest b
+
+-- The bytes of a method or a header's name.
+abbrev pub is_token_byte : ℕ → Bool
+is_token_byte b =
+    within 48 57 b || within 65 90 b || within 97 122 b || is_one_of (bytes "!#$%&'*+-.^_`|~") b
+
+-- A tab, or anything but a control character.
+abbrev pub is_value_byte : ℕ → Bool
+is_value_byte b = eqb b 9 || within 32 126 b || leb 128 b
+
+-- Printable ASCII with no space.
+abbrev pub is_target_byte : ℕ → Bool
+is_target_byte b = within 33 126 b
+
+abbrev pub is_digit : ℕ → Bool
+is_digit b = within 48 57 b
+
+abbrev pub is_blank : ℕ → Bool
+is_blank b = eqb b 32 || eqb b 9
+
+abbrev pub all_are : (ℕ → Bool) → List ℕ → Bool
+all_are _ [] = true
+all_are test (b ∷ rest) = test b && all_are test rest
+
+abbrev pub is_empty : List ℕ → Bool
+is_empty [] = true
+is_empty (_ ∷ _) = false
+
+abbrev pub same : (one other : List ℕ) → Bool
+same [] [] = true
+same [] (_ ∷ _) = false
+same (_ ∷ _) [] = false
+same (a ∷ one) (b ∷ other) = eqb a b && same one other
+
+abbrev pub lower_byte : ℕ → ℕ
+lower_byte b = cond (within 65 90 b) (b + 32) b
+
+abbrev pub lower : List ℕ → List ℕ
+lower [] = []
+lower (b ∷ rest) = lower_byte b ∷ lower rest
+
+-- ---- Lines
+
+pub data Cut : Type 0 where
+  cut_at : (line rest : List ℕ) → Cut
+  cut_later : Cut
+  cut_fails : Reason → Cut
+
+abbrev pub one_longer : ℕ → Cut → Cut
+one_longer b (cut_at line rest) = cut_at (b ∷ line) rest
+one_longer _ cut_later = cut_later
+one_longer _ (cut_fails reason) = cut_fails reason
+
+-- After a CR there has to be an LF.
+abbrev pub after_return : List ℕ → Cut
+after_return [] = cut_later
+after_return (b ∷ rest) = cond (eqb b 10) (cut_at [] rest) (cut_fails BadLineEnd)
+
+-- Cuts a line of at most `room` bytes off the front. It ends in CR LF, and has no other CR or LF.
+abbrev pub cut : (room : ℕ) → List ℕ → Cut
+cut _ [] = cut_later
+cut zero (b ∷ rest) =
+    cond (eqb b 13) (after_return rest) (cut_fails (cond (eqb b 10) BadLineEnd LineTooLong))
+cut (suc room) (b ∷ rest) =
+    cond (eqb b 13) (after_return rest) (cond (eqb b 10) (cut_fails BadLineEnd) (one_longer b (cut room rest)))
+
+-- What is before and after the first `mark`.
+abbrev pub keep_before : ℕ → Option (List ℕ × List ℕ) → Option (List ℕ × List ℕ)
+keep_before _ none = none
+keep_before b (some (before, after)) = some (b ∷ before, after)
+
+abbrev pub split : (mark : ℕ) → List ℕ → Option (List ℕ × List ℕ)
+split _ [] = none
+split mark (b ∷ rest) = cond (eqb b mark) (some ([], rest)) (keep_before b (split mark rest))
+
+-- ---- The request line:  METHOD SP /TARGET SP HTTP/1.1
+
+pub data Start : Type 0 where
+  starts : (method target : List ℕ) → Start
+  start_fails : Reason → Start
+
+abbrev pub is_target : List ℕ → Bool
+is_target [] = false
+is_target (b ∷ rest) = eqb b 47 && all_are is_target_byte rest
+
+abbrev pub is_token : List ℕ → Bool
+is_token word = not (is_empty word) && all_are is_token_byte word
+
+abbrev pub start_from : (method : List ℕ) → Option (List ℕ × List ℕ) → Start
+start_from _ none = start_fails BadRequestLine
+start_from method (some (target, version)) =
+    cond (is_token method && is_target target)
+      (cond (same version (bytes "HTTP/1.1")) (starts method target) (start_fails BadVersion))
+      (start_fails BadRequestLine)
+
+abbrev pub start_after : Option (List ℕ × List ℕ) → Start
+start_after none = start_fails BadRequestLine
+start_after (some (method, rest)) = start_from method (split 32 rest)
+
+abbrev pub read_start : (line : List ℕ) → Start
+read_start line = start_after (split 32 line)
+
+-- ---- Headers:  NAME ":" VALUE
+
+abbrev pub trim_front : List ℕ → List ℕ
+trim_front [] = []
+trim_front (b ∷ rest) = cond (is_blank b) (trim_front rest) (b ∷ rest)
+
+abbrev pub unless_blank : ℕ → List ℕ → List ℕ
+unless_blank b [] = cond (is_blank b) [] [ b ]
+unless_blank b (next ∷ rest) = b ∷ next ∷ rest
+
+abbrev pub trim_back : List ℕ → List ℕ
+trim_back [] = []
+trim_back (b ∷ rest) = unless_blank b (trim_back rest)
+
+abbrev pub trim : List ℕ → List ℕ
+trim value = trim_back (trim_front value)
+
+abbrev pub Header : Type 0
+Header = List ℕ × List ℕ
+
+-- The name has only token bytes, so there is no blank before the colon, and a line that starts with one is refused.
+abbrev pub header_from : Option (List ℕ × List ℕ) → Option Header
+header_from none = none
+header_from (some (name, value)) =
+    cond (is_token name && all_are is_value_byte value) (some (lower name, trim value)) none
+
+abbrev pub read_header : (line : List ℕ) → Option Header
+read_header line = header_from (split 58 line)
+
+pub data Head : Type 0 where
+  head_is : (headers : List Header) (rest : List ℕ) → Head
+  head_later : Head
+  head_fails : Reason → Head
+
+abbrev pub one_more_header : Header → Head → Head
+one_more_header header (head_is headers rest) = head_is (header ∷ headers) rest
+one_more_header _ head_later = head_later
+one_more_header _ (head_fails reason) = head_fails reason
+
+abbrev pub header_then : Option Header → Head → Head
+header_then none _ = head_fails BadHeader
+header_then (some header) later = one_more_header header later
+
+-- Reads headers up to the empty line, from the cut of the next line. `left` is how many more there may be.
+abbrev pub headers_after : (max_line left : ℕ) → Cut → Head
+headers_after _ _ cut_later = head_later
+headers_after _ _ (cut_fails reason) = head_fails reason
+headers_after _ _ (cut_at [] rest) = head_is [] rest
+headers_after _ zero (cut_at (_ ∷ _) _) = head_fails TooManyHeaders
+headers_after max_line (suc left) (cut_at (b ∷ line) rest) =
+    header_then (read_header (b ∷ line)) (headers_after max_line left (cut max_line rest))
+
+abbrev pub read_headers : (max_line left : ℕ) → List ℕ → Head
+read_headers max_line left input = headers_after max_line left (cut max_line input)
+
+-- ---- The body's length
+
+abbrev pub values_of : (name : List ℕ) → List Header → List (List ℕ)
+values_of _ [] = []
+values_of name ((other, value) ∷ rest) = cond (same other name) (value ∷ values_of name rest) (values_of name rest)
+
+abbrev pub decimal_from : (total : ℕ) → List ℕ → ℕ
+decimal_from total [] = total
+decimal_from total (b ∷ rest) = decimal_from (total * 10 + (b - 48)) rest
+
+abbrev pub decimal : List ℕ → ℕ
+decimal digits = decimal_from 0 digits
+
+pub data Size : Type 0 where
+  size_is : ℕ → Size
+  size_fails : Reason → Size
+
+abbrev pub size_from : (max_body : ℕ) → (lengths : List (List ℕ)) → Size
+size_from _ [] = size_is 0
+size_from max_body [ value ] =
+    cond (not (is_empty value) && all_are is_digit value)
+      (cond (leb (decimal value) max_body) (size_is (decimal value)) (size_fails BodyTooLong))
+      (size_fails BadLength)
+size_from _ (_ ∷ _ ∷ _) = size_fails RepeatedLength
+
+-- Every Transfer-Encoding is refused, and there has to be one Host.
+abbrev pub read_size : (max_body : ℕ) → List Header → Size
+read_size max_body headers =
+    cond (eqb (length (values_of (bytes "transfer-encoding") headers)) 0)
+      (cond (eqb (length (values_of (bytes "host") headers)) 1)
+        (size_from max_body (values_of (bytes "content-length") headers))
+        (size_fails BadHost))
+      (size_fails TransferEncoding)
+
+-- ---- The whole request
+
+abbrev pub with_body : (input : List ℕ) (method target : List ℕ) (headers : List Header) (rest : List ℕ) → Size → Outcome
+with_body _ _ _ _ _ (size_fails reason) = Rejected reason
+with_body input method target headers rest (size_is size) =
+    cond (leb size (length rest))
+      (Complete (record { method = method; target = target; headers = headers; body = take size rest })
+        (length input - length (drop size rest)))
+      Incomplete
+
+abbrev pub with_head : Limits → (input method target : List ℕ) → Head → Outcome
+with_head _ _ _ _ head_later = Incomplete
+with_head _ _ _ _ (head_fails reason) = Rejected reason
+with_head limits input method target (head_is headers rest) =
+    with_body input method target headers rest (read_size limits.max_body headers)
+
+abbrev pub with_start : Limits → (input rest : List ℕ) → Start → Outcome
+with_start _ _ _ (start_fails reason) = Rejected reason
+with_start limits input rest (starts method target) =
+    with_head limits input method target (read_headers limits.max_line limits.max_headers rest)
+
+abbrev pub with_line : Limits → (input : List ℕ) → Cut → Outcome
+with_line _ _ cut_later = Incomplete
+with_line _ _ (cut_fails reason) = Rejected reason
+with_line limits input (cut_at line rest) = with_start limits input rest (read_start line)
+
+abbrev pub parse : Limits → (input : List ℕ) → Outcome
+parse limits input = with_line limits input (cut limits.max_line input)

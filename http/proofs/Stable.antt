@@ -1,0 +1,152 @@
+-- Once the reference parser has an answer, more bytes don't change it.
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌≤◌
+from Rattle.http.specs.Parse use
+    Cut, Head, Header, Size, Start, after_return, cut, cut_at, cut_fails, cut_later, head_fails,
+    head_is, head_later, header_then, headers_after, one_longer, one_more_header, parse, read_header,
+    read_headers, read_size, read_start, size_fails, size_is, start_fails, starts, with_body,
+    with_head, with_line, with_start
+from Rattle.http.types use Incomplete, request-Limits as Limits
+from native.Bool use eqb, leb
+from native.List use drop, drop-append_of_le, length, length-append, take-append_of_le
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+abbrev pub cut_and : (more : List ℕ) → Cut → Cut
+cut_and more (cut_at line rest) = cut_at line (rest ++ more)
+cut_and _ cut_later = cut_later
+cut_and _ (cut_fails reason) = cut_fails reason
+
+abbrev pub head_and : (more : List ℕ) → Head → Head
+head_and more (head_is headers rest) = head_is headers (rest ++ more)
+head_and _ head_later = head_later
+head_and _ (head_fails reason) = head_fails reason
+
+return-stable : (rest more : List ℕ)
+    → after_return rest ≢ cut_later → after_return (rest ++ more) ≡ cut_and more (after_return rest)
+return-stable [] more answered = absurd (answered refl)
+return-stable (b ∷ rest) more answered = grind_qf
+
+longer-stable : (b : ℕ) (more : List ℕ) (it : Cut)
+    → one_longer b (cut_and more it) ≡ cut_and more (one_longer b it)
+longer-stable b more (cut_at line rest) = refl
+longer-stable b more cut_later = refl
+longer-stable b more (cut_fails reason) = refl
+
+longer-answered : (b : ℕ) (it : Cut) → one_longer b it ≢ cut_later → it ≢ cut_later
+longer-answered b it answered is = answered (ap (one_longer b) is)
+
+bool_cases : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+bool_cases true = inl refl
+bool_cases false = inr refl
+
+pub cut-stable : (room : ℕ) (input more : List ℕ)
+    → cut room input ≢ cut_later → cut room (input ++ more) ≡ cut_and more (cut room input)
+cut-stable _ [] more answered = absurd (answered refl)
+cut-stable zero (b ∷ rest) more answered =
+    elim (bool_cases (eqb b 13)) [
+    | inl cr ↦ rw cr (return-stable rest more (rw cr at answered))
+    | inr other ↦ rw other refl ]
+cut-stable (suc room) (b ∷ rest) more answered =
+    elim (bool_cases (eqb b 13)) [
+    | inl cr ↦ rw cr (return-stable rest more (rw cr at answered))
+    | inr not_cr ↦ elim (bool_cases (eqb b 10)) [
+      | inl bare ↦ rw (not_cr, bare) refl
+      | inr not_lf ↦
+          let later : one_longer b (cut room rest) ≢ cut_later = rw (not_cr, not_lf) at answered in
+          rw (not_cr, not_lf)
+            (ap (one_longer b) (cut-stable room rest more (longer-answered b _ later)) ∙ longer-stable b more _) ] ]
+
+header-stable : (more : List ℕ) (header : Option Header) (later : Head)
+    → header_then header (head_and more later) ≡ head_and more (header_then header later)
+header-stable more none later = refl
+header-stable more (some header) (head_is headers rest) = refl
+header-stable more (some header) head_later = refl
+header-stable more (some header) (head_fails reason) = refl
+
+-- What a stuck cut gives is decided already if the header's line is bad.
+then-stable : (more : List ℕ) (header : Option Header) (now later : Head)
+    → (now ≢ head_later → later ≡ head_and more now)
+    → header_then header now ≢ head_later → header_then header later ≡ head_and more (header_then header now)
+then-stable more none now later same answered = refl
+then-stable more (some header) now later same answered =
+    ap (one_more_header header) (same (λ is. answered (ap (one_more_header header) is)))
+    ∙ header-stable more (some header) now
+
+pub headers-stable : (max_line left : ℕ) (it longer : Cut) (more : List ℕ)
+    → (it ≢ cut_later → longer ≡ cut_and more it)
+    → headers_after max_line left it ≢ head_later
+    → headers_after max_line left longer ≡ head_and more (headers_after max_line left it)
+headers-stable max_line left cut_later longer more same answered = absurd (answered refl)
+headers-stable max_line left (cut_fails reason) longer more same answered =
+    ap (headers_after max_line left) (same (λ is. cc))
+headers-stable max_line left (cut_at [] rest) longer more same answered =
+    ap (headers_after max_line left) (same (λ is. cc))
+headers-stable max_line zero (cut_at (b ∷ line) rest) longer more same answered =
+    ap (headers_after max_line zero) (same (λ is. cc))
+headers-stable max_line (suc left) (cut_at (b ∷ line) rest) longer more same answered =
+    ap (headers_after max_line (suc left)) (same (λ is. cc))
+    ∙ then-stable more (read_header (b ∷ line))
+      (headers_after max_line left (cut max_line rest))
+      (headers_after max_line left (cut max_line (rest ++ more)))
+      (headers-stable max_line left (cut max_line rest) (cut max_line (rest ++ more)) more
+        (cut-stable max_line rest more))
+      answered
+
+body-stable : (input more method target : List ℕ) (headers : List Header) (rest : List ℕ) (size : Size)
+    → with_body input method target headers rest size ≢ Incomplete
+    → with_body (input ++ more) method target headers (rest ++ more) size
+      ≡ with_body input method target headers rest size
+body-stable input more method target headers rest (size_fails reason) _ = refl
+body-stable input more method target headers rest (size_is size) answered =
+    elim (bool_cases (leb size (length rest))) [
+    | inr short ↦ absurd (answered (rw short refl))
+    | inl enough ↦
+        let fits : size ≤ length rest = grind_qf in
+        let still : leb size (length (rest ++ more)) ≡ true = grind (length-append rest more) in
+        let consumed :
+          length (input ++ more) - length (drop size (rest ++ more)) ≡ length input - length (drop size rest) =
+          rw (drop-append_of_le size rest more fits) (omega (length-append input more, length-append (drop size rest) more)) in
+        rw (enough, still, take-append_of_le size rest more fits, consumed) refl ]
+
+head-stable : (limits : Limits) (input more method target : List ℕ) (it longer : Head)
+    → (it ≢ head_later → longer ≡ head_and more it)
+    → with_head limits input method target it ≢ Incomplete
+    → with_head limits (input ++ more) method target longer ≡ with_head limits input method target it
+head-stable limits input more method target head_later longer same answered = absurd (answered refl)
+head-stable limits input more method target (head_fails reason) longer same answered =
+    ap (with_head limits (input ++ more) method target) (same (λ is. cc))
+head-stable limits input more method target (head_is headers rest) longer same answered =
+    ap (with_head limits (input ++ more) method target) (same (λ is. cc))
+    ∙ body-stable input more method target headers rest (read_size limits.max_body headers) answered
+
+start-stable : (limits : Limits) (input more rest : List ℕ) (start : Start)
+    → with_start limits input rest start ≢ Incomplete
+    → with_start limits (input ++ more) (rest ++ more) start ≡ with_start limits input rest start
+start-stable limits input more rest (start_fails reason) _ = refl
+start-stable limits input more rest (starts method target) answered =
+    head-stable limits input more method target
+      (read_headers limits.max_line limits.max_headers rest)
+      (read_headers limits.max_line limits.max_headers (rest ++ more))
+      (headers-stable limits.max_line limits.max_headers (cut limits.max_line rest)
+        (cut limits.max_line (rest ++ more)) more (cut-stable limits.max_line rest more))
+      answered
+
+line-stable : (limits : Limits) (input more : List ℕ) (it longer : Cut)
+    → (it ≢ cut_later → longer ≡ cut_and more it)
+    → with_line limits input it ≢ Incomplete
+    → with_line limits (input ++ more) longer ≡ with_line limits input it
+line-stable limits input more cut_later longer same answered = absurd (answered refl)
+line-stable limits input more (cut_fails reason) longer same answered =
+    ap (with_line limits (input ++ more)) (same (λ is. cc))
+line-stable limits input more (cut_at line rest) longer same answered =
+    ap (with_line limits (input ++ more)) (same (λ is. cc))
+    ∙ start-stable limits input more rest (read_start line) answered
+
+pub parse-stable : (limits : Limits) (input more : List ℕ)
+    → parse limits input ≢ Incomplete → parse limits (input ++ more) ≡ parse limits input
+parse-stable limits input more answered =
+    line-stable limits input more (cut limits.max_line input) (cut limits.max_line (input ++ more))
+      (cut-stable limits.max_line input more) answered

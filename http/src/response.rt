@@ -1,0 +1,144 @@
+//! The response serializer. It writes the headers that frame the message itself.
+
+use crate::bytes::{append, is_token, is_value, lower, same};
+use std::marker::Model;
+
+#[derive(Clone, Copy)]
+pub enum Status {
+    Success,
+    SeeOther,
+    BadRequest,
+    Forbidden,
+    NotFound,
+    MethodNotAllowed,
+    ContentTooLarge,
+    HeadersTooLarge,
+    NotImplemented,
+    VersionNotSupported,
+}
+
+impl Status {
+    pub fn text(self) -> &'static [u8]
+        ensures { result.now ≡ specs.status_text self }
+    {
+        match self {
+            Status::Success => b"200 OK",
+            Status::SeeOther => b"303 See Other",
+            Status::BadRequest => b"400 Bad Request",
+            Status::Forbidden => b"403 Forbidden",
+            Status::NotFound => b"404 Not Found",
+            Status::MethodNotAllowed => b"405 Method Not Allowed",
+            Status::ContentTooLarge => b"413 Content Too Large",
+            Status::HeadersTooLarge => b"431 Request Header Fields Too Large",
+            Status::NotImplemented => b"501 Not Implemented",
+            Status::VersionNotSupported => b"505 HTTP Version Not Supported",
+        }
+    }
+}
+
+/// How a browser has to read a body. It is sent with every response, so nothing is left to guess.
+#[derive(Clone, Copy)]
+pub enum Kind {
+    Html,
+    Text,
+}
+
+impl Kind {
+    pub fn text(self) -> &'static [u8]
+        ensures { result.now ≡ specs.kind_text self }
+    {
+        match self {
+            Kind::Html => b"text/html; charset=utf-8",
+            Kind::Text => b"text/plain; charset=utf-8",
+        }
+    }
+}
+
+#[derive(Drop)]
+pub struct Response {
+    status: Status,
+    kind: Kind,
+    headers: Vec<(Vec<u8>, Vec<u8>)>,
+    body: Vec<u8>,
+    ghost are_sendable: { specs.AreSendable headers },
+}
+
+impl Model for Response {
+    ghost Value = { specs.Response };
+    ghost Response = {
+        λ status kind headers body. record { status = status; kind = kind; headers = headers; body = body }
+    };
+}
+
+fn may_send(name: &[u8], value: &[u8]) -> bool
+    ensures { result ≡ specs.may_send name.now value.now }
+{
+    if !is_token(name) || !is_value(value) {
+        return false;
+    }
+    let name = lower(name);
+    !same(&name, b"content-length")
+        && !same(&name, b"transfer-encoding")
+        && !same(&name, b"connection")
+        && !same(&name, b"content-type")
+        && !same(&name, b"x-content-type-options")
+}
+
+/// Adds a number in decimal.
+fn push_decimal(out: &mut Vec<u8>, n: usize)
+    ensures { out.new ≡ out.old ++ specs.decimal_text n }
+{
+    if n >= 10 {
+        push_decimal(out, n / 10);
+    }
+    out.push(b'0' + (n % 10) as u8);
+}
+
+impl Response {
+    pub fn new(status: Status, kind: Kind, body: Vec<u8>) -> Response
+        ensures { result ≡ record { status = status; kind = kind; headers = []; body = body } }
+    {
+        Response { status, kind, headers: Vec::new(), body }
+    }
+
+    /// Adds a header and returns true, or returns false if its name or value may not be sent.
+    pub fn add_header(&mut self, name: &[u8], value: &[u8]) -> bool
+        ensures answer { result ≡ specs.may_send name.now value.now }
+        ensures status { self.new.status ≡ self.old.status }
+        ensures kind { self.new.kind ≡ self.old.kind }
+        ensures body { self.new.body ≡ self.old.body }
+        ensures headers {
+            self.new.headers ≡ self.old.headers ++ cond result [ (name.now, value.now) ] []
+        }
+    {
+        if !may_send(name, value) {
+            return false;
+        }
+        self.headers.push((name.to_vec(), value.to_vec()));
+        true
+    }
+
+    pub fn serialize(&self) -> Vec<u8>
+        ensures value { result ≡ specs.serialize self.now }
+        ensures unbroken { specs.AreUnbroken (specs.head_lines self.now) }
+        ensures framed { specs.decimal (specs.decimal_text (length self.now.body)) ≡ length self.now.body }
+    {
+        let mut out = Vec::new();
+        append(&mut out, b"HTTP/1.1 ");
+        append(&mut out, self.status.text());
+        append(&mut out, b"\r\n");
+        'fields: for header in &self.headers {
+            append(&mut out, &header.0);
+            append(&mut out, b": ");
+            append(&mut out, &header.1);
+            append(&mut out, b"\r\n");
+        }
+        append(&mut out, b"Content-Type: ");
+        append(&mut out, self.kind.text());
+        append(&mut out, b"\r\nX-Content-Type-Options: nosniff\r\nContent-Length: ");
+        push_decimal(&mut out, self.body.len());
+        append(&mut out, b"\r\nConnection: close\r\n\r\n");
+        append(&mut out, &self.body);
+        out
+    }
+}

@@ -1,0 +1,107 @@
+-- What each turn of the parser's loops does to the functions of `specs/Parse.antt`.
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.http.specs.Parse use
+    Cut, Head, Header, cut, cut_at, cut_fails, cut_later, decimal_from, head_fails, head_is,
+    head_later, is_blank, keep_before, one_longer, one_more_header, same, split, trim_back,
+    unless_blank, values_of
+from Rattle.http.specs.Scan use after_headers, longer_by, split_after
+from Rattle.http.types use request-Reason as Reason
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, ◌≡◌
+from std.Option use Option, none, some
+
+bool_cases : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+bool_cases true = inl refl
+bool_cases false = inr refl
+
+-- ---- Cutting a line
+
+pub longer_by-snoc : (front : List ℕ) (b : ℕ) (it : Cut)
+    → longer_by (front ++ [ b ]) it ≡ longer_by front (one_longer b it)
+longer_by-snoc [] b it = refl
+longer_by-snoc (a ∷ front) b it = ap (one_longer a) (longer_by-snoc front b it)
+
+pub longer_by-at : (front line rest : List ℕ)
+    → longer_by front (cut_at line rest) ≡ cut_at (front ++ line) rest
+longer_by-at [] line rest = refl
+longer_by-at (b ∷ front) line rest = ap (one_longer b) (longer_by-at front line rest)
+
+pub longer_by-later : (front : List ℕ) → longer_by front cut_later ≡ cut_later
+longer_by-later [] = refl
+longer_by-later (b ∷ front) = ap (one_longer b) (longer_by-later front)
+
+pub longer_by-fails : (front : List ℕ) (reason : Reason) → longer_by front (cut_fails reason) ≡ cut_fails reason
+longer_by-fails [] reason = refl
+longer_by-fails (b ∷ front) reason = ap (one_longer b) (longer_by-fails front reason)
+
+pub cut-passes : (room b : ℕ) (rest : List ℕ)
+    → b ≢ 13 → b ≢ 10 → cut (suc room) (b ∷ rest) ≡ one_longer b (cut room rest)
+cut-passes room b rest not_cr not_lf = grind_qf
+
+-- ---- Trimming
+
+pub trim_back-blank : (text : List ℕ) (b : ℕ)
+    → is_blank b ≡ true → trim_back (text ++ [ b ]) ≡ trim_back text
+trim_back-blank [] b blank = rw blank refl
+trim_back-blank (a ∷ text) b blank = ap (unless_blank a) (trim_back-blank text b blank)
+
+pub trim_back-ends : (text : List ℕ) (b : ℕ)
+    → is_blank b ≡ false → trim_back (text ++ [ b ]) ≡ text ++ [ b ]
+trim_back-ends [] b solid = rw solid refl
+trim_back-ends (a ∷ []) b solid = ap (unless_blank a) (trim_back-ends [] b solid)
+trim_back-ends (a ∷ c ∷ text) b solid = ap (unless_blank a) (trim_back-ends (c ∷ text) b solid)
+
+-- ---- Looking up and counting
+
+pub values_of-append : (name : List ℕ) (one more : List Header)
+    → values_of name (one ++ more) ≡ values_of name one ++ values_of name more
+values_of-append name [] more = refl
+values_of-append name ((other, value) ∷ one) more =
+    elim (bool_cases (same other name)) [
+    | inl hit ↦ rw hit (ap (λ it. value ∷ it) (values_of-append name one more))
+    | inr miss ↦ rw miss (values_of-append name one more) ]
+
+-- A total never shrinks, so a loop may stop once it is too large.
+pub decimal_from-grows : (total : ℕ) (digits : List ℕ) → total ≤ decimal_from total digits
+decimal_from-grows total [] = omega
+decimal_from-grows total (b ∷ digits) = omega (decimal_from-grows (total * 10 + (b - 48)) digits)
+
+-- ---- Splitting, and reading headers
+
+pub split_after-snoc : (front : List ℕ) (b : ℕ) (it : Option (List ℕ × List ℕ))
+    → split_after (front ++ [ b ]) it ≡ split_after front (keep_before b it)
+split_after-snoc [] b it = refl
+split_after-snoc (a ∷ front) b it = ap (keep_before a) (split_after-snoc front b it)
+
+pub split_after-none : (front : List ℕ) → split_after front none ≡ none
+split_after-none [] = refl
+split_after-none (b ∷ front) = ap (keep_before b) (split_after-none front)
+
+pub split_after-some : (front before after : List ℕ)
+    → split_after front (some (before, after)) ≡ some (front ++ before, after)
+split_after-some [] before after = refl
+split_after-some (b ∷ front) before after = ap (keep_before b) (split_after-some front before after)
+
+pub split-passes : (mark b : ℕ) (rest : List ℕ) → b ≢ mark → split mark (b ∷ rest) ≡ keep_before b (split mark rest)
+split-passes mark b rest other = grind_qf
+
+pub after_headers-snoc : (earlier : List Header) (header : Header) (it : Head)
+    → after_headers (earlier ++ [ header ]) it ≡ after_headers earlier (one_more_header header it)
+after_headers-snoc [] header it = refl
+after_headers-snoc (one ∷ earlier) header it = ap (one_more_header one) (after_headers-snoc earlier header it)
+
+pub after_headers-is : (earlier headers : List Header) (rest : List ℕ)
+    → after_headers earlier (head_is headers rest) ≡ head_is (earlier ++ headers) rest
+after_headers-is [] headers rest = refl
+after_headers-is (one ∷ earlier) headers rest = ap (one_more_header one) (after_headers-is earlier headers rest)
+
+pub after_headers-later : (earlier : List Header) → after_headers earlier head_later ≡ head_later
+after_headers-later [] = refl
+after_headers-later (one ∷ earlier) = ap (one_more_header one) (after_headers-later earlier)
+
+pub after_headers-fails : (earlier : List Header) (reason : Reason)
+    → after_headers earlier (head_fails reason) ≡ head_fails reason
+after_headers-fails [] reason = refl
+after_headers-fails (one ∷ earlier) reason = ap (one_more_header one) (after_headers-fails earlier reason)

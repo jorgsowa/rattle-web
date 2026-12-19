@@ -1,0 +1,12 @@
+Refused at: response-may_send
+--- a/http/src/response.rt
++++ b/http/src/response.rt
+@@ -73,7 +73,7 @@
+ fn may_send(name: &[u8], value: &[u8]) -> bool
+     ensures { result ≡ specs.may_send name.now value.now }
+ {
+-    if !is_token(name) || !is_value(value) {
++    if !is_token(name) {
+         return false;
+     }
+     let name = lower(name);

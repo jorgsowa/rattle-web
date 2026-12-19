@@ -1,0 +1,12 @@
+Refused at: request-decimal
+--- a/http/src/request.rt
++++ b/http/src/request.rt
+@@ -102,7 +102,7 @@
+     let mut total = 0;
+     for &b in digits {
+         total = total * 10 + (b - b'0') as usize;
+-        if total > max {
++        if total > max + 1 {
+             return None;
+         }
+     }

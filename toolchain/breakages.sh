@@ -12,13 +12,18 @@ failures=0
 mkdir -p "$work" "$logs"
 ln -sfn "$(cd "$project/../rattle" && pwd)" "$work/rattle"
 
-for patch in "$project/breakages/$crate"/${2:-*}.patch; do
+rm -rf "$work/source"
+mkdir "$work/source"
+tar -C "$project" --exclude './bazel-*' --exclude './.git' -cf - . | tar -C "$work/source" -xf -
+touch "$work/copied"
+
+for patch in "$work/source/breakages/$crate"/${2:-*}.patch; do
     name=$(basename "$patch" .patch)
     goal=$(sed -n 's/^Refused at: //p' "$patch")
     log=$logs/breakage-$crate-$name.log
     rm -rf "$work/project"
     mkdir "$work/project"
-    tar -C "$project" --exclude './bazel-*' --exclude './.git' -cf - . | tar -C "$work/project" -xf -
+    cp -a "$work/source/." "$work/project/"
     patch --quiet --strip=1 --directory="$work/project" < "$patch"
 
     status=0

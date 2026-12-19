@@ -1,0 +1,350 @@
+-- What the reference parser accepts is a message.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.http.specs.Message use
+    AreHeaders, HasLength, IsMessage, crlf, header_lines, message_bytes
+from Rattle.http.specs.Parse use
+    Cut, Head, Header, Size, Start, after_return, all_are, cut, cut_at, cut_fails, cut_later, decimal,
+    head_fails, head_is, head_later, header_from, header_then, headers_after, is_digit, is_empty,
+    is_target, is_token, is_value_byte, keep_before, lower, one_longer, parse, read_header,
+    read_headers, read_size, read_start, same, size_fails, size_from, size_is, split, start_after,
+    start_fails, start_from, starts, trim, values_of, with_body, with_head, with_line, with_start
+from Rattle.http.types use Complete, request-Limits as Limits, request-Request as Request
+from native.Bool use eqb, leb
+from native.List use
+    drop, length, length-append, length-eq-zero_iff, length-take_of_le, take, take-append-drop,
+    take_left
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from text.TextBytes use bytes
+
+bool_cases : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+bool_cases true = inl refl
+bool_cases false = inr refl
+
+return-sound : (input line rest : List ℕ)
+    → after_return input ≡ cut_at line rest → (line ≡ []) × (input ≡ 10 ∷ rest)
+return-sound [] line rest is = absurd cc
+return-sound (b ∷ input) line rest is =
+    elim (bool_cases (eqb b 10)) [
+    | inl lf ↦
+        let at : cut_at [] input ≡ cut_at line rest = rw lf at is in
+        let b_is : b ≡ 10 = grind_qf in
+        (cc, cc)
+    | inr other ↦ let fails = rw other at is in absurd cc ]
+
+longer-from : (b : ℕ) (it : Cut) (line rest : List ℕ)
+    → one_longer b it ≡ cut_at line rest
+    → (shorter : List ℕ) × (it ≡ cut_at shorter rest) × (line ≡ b ∷ shorter)
+longer-from b (cut_at shorter after) line rest is = (shorter, cc, cc)
+longer-from b cut_later line rest is = absurd cc
+longer-from b (cut_fails _) line rest is = absurd cc
+
+pub cut-sound : (room : ℕ) (input line rest : List ℕ)
+    → cut room input ≡ cut_at line rest
+    → (input ≡ line ++ 13 ∷ 10 ∷ rest) × (length line ≤ room)
+cut-sound room [] line rest is = absurd cc
+cut-sound zero (b ∷ input) line rest is =
+    elim (bool_cases (eqb b 13)) [
+    | inl cr ↦
+        let (empty, after) = return-sound input line rest (rw cr at is) in
+        let b_is : b ≡ 13 = grind_qf in
+        (rw empty cc, rw empty omega)
+    | inr other ↦ let fails = rw other at is in absurd cc ]
+cut-sound (suc room) (b ∷ input) line rest is =
+    elim (bool_cases (eqb b 13)) [
+    | inl cr ↦
+        let (empty, after) = return-sound input line rest (rw cr at is) in
+        let b_is : b ≡ 13 = grind_qf in
+        (rw empty cc, rw empty omega)
+    | inr not_cr ↦ elim (bool_cases (eqb b 10)) [
+      | inl bare ↦ let fails = rw (not_cr, bare) at is in absurd cc
+      | inr not_lf ↦
+          let (shorter, found, longer) = longer-from b (cut room input) line rest (rw (not_cr, not_lf) at is) in
+          let (text, fits) = cut-sound room input shorter rest found in
+          (rw longer (ap (λ it. b ∷ it) text), rw longer omega) ] ]
+
+same-equal : (one other : List ℕ) → same one other ≡ true → one ≡ other
+same-equal [] [] _ = refl
+same-equal [] (_ ∷ _) is = absurd cc
+same-equal (_ ∷ _) [] is = absurd cc
+same-equal (a ∷ one) (b ∷ other) is =
+    let first : a ≡ b = grind_qf in
+    let later : one ≡ other = same-equal one other grind_qf in
+    cc
+
+before-from : (b : ℕ) (it : Option (List ℕ × List ℕ)) (before after : List ℕ)
+    → keep_before b it ≡ some (before, after)
+    → (shorter : List ℕ) × (it ≡ some (shorter, after)) × (before ≡ b ∷ shorter)
+before-from b none before after is = absurd cc
+before-from b (some (shorter, later)) before after is = (shorter, cc, cc)
+
+split-sound : (mark : ℕ) (text before after : List ℕ)
+    → split mark text ≡ some (before, after) → text ≡ before ++ mark ∷ after
+split-sound mark [] before after is = absurd cc
+split-sound mark (b ∷ text) before after is =
+    elim (bool_cases (eqb b mark)) [
+    | inl found ↦
+        let at : some ([], text) ≡ some (before, after) = rw found at is in
+        let b_is : b ≡ mark = grind_qf in
+        let empty : [] ≡ before = cc in
+        let rest : text ≡ after = cc in
+        rw (sym empty) cc
+    | inr other ↦
+        let (shorter, found, longer) = before-from b (split mark text) before after (rw other at is) in
+        rw longer (ap (λ it. b ∷ it) (split-sound mark text shorter after found)) ]
+
+start_from-sound : (method rest : List ℕ) (it : Option (List ℕ × List ℕ)) (final target : List ℕ)
+    → split 32 rest ≡ it → start_from method it ≡ starts final target
+    → (rest ≡ target ++ bytes " HTTP/1.1") × (final ≡ method)
+      × (is_token method ≡ true) × (is_target target ≡ true)
+start_from-sound method rest none final target _ is = absurd cc
+start_from-sound method rest (some (found, version)) final target cut_is is =
+    elim (bool_cases (is_token method && is_target found)) [
+    | inr bad ↦ let fails = rw bad at is in absurd cc
+    | inl good ↦ elim (bool_cases (same version (bytes "HTTP/1.1"))) [
+      | inr other ↦ let fails = rw (good, other) at is in absurd cc
+      | inl right ↦
+          let done : starts method found ≡ starts final target = rw (good, right) at is in
+          let target_is : found ≡ target = cc in
+          let text = split-sound 32 rest found version cut_is in
+          let version_is = same-equal version (bytes "HTTP/1.1") right in
+          (text ∙ ap (λ it. it ++ 32 ∷ version) target_is ∙ ap (λ it. target ++ 32 ∷ it) version_is,
+            cc, grind_qf, subst (λ it. is_target it ≡ true) target_is grind_qf) ] ]
+
+start_after-sound : (line : List ℕ) (it : Option (List ℕ × List ℕ)) (method target : List ℕ)
+    → split 32 line ≡ it → start_after it ≡ starts method target
+    → (line ≡ method ++ bytes " " ++ target ++ bytes " HTTP/1.1")
+      × (is_token method ≡ true) × (is_target target ≡ true)
+start_after-sound line none method target _ is = absurd cc
+start_after-sound line (some (found, rest)) method target cut_is is =
+    let (rest_is, method_is, token, good) = start_from-sound found rest (split 32 rest) method target refl is in
+    let text = split-sound 32 line found rest cut_is in
+    (text ∙ ap (λ it. it ++ 32 ∷ rest) (sym method_is) ∙ ap (λ it. method ++ 32 ∷ it) rest_is
+      ∙ sym (append_assoc (method ++ bytes " ") target (bytes " HTTP/1.1") ∙ append_assoc method (bytes " ") (target ++ bytes " HTTP/1.1")),
+      subst (λ it. is_token it ≡ true) (sym method_is) token, good)
+
+start-sound : (line method target : List ℕ)
+    → read_start line ≡ starts method target
+    → (line ≡ method ++ bytes " " ++ target ++ bytes " HTTP/1.1")
+      × (is_token method ≡ true) × (is_target target ≡ true)
+start-sound line method target is = start_after-sound line (split 32 line) method target refl is
+
+IsSent : (line : List ℕ) → Header → Type 0
+IsSent line header =
+    (name : List ℕ) × (value : List ℕ) × (line ≡ name ++ bytes ":" ++ value)
+    × (is_token name ≡ true) × (all_are is_value_byte value ≡ true) × (header ≡ (lower name, trim value))
+
+header_from-sound : (line : List ℕ) (it : Option (List ℕ × List ℕ)) (header : Header)
+    → split 58 line ≡ it → header_from it ≡ some header → IsSent line header
+unfolding IsSent
+header_from-sound line none header _ is = absurd cc
+header_from-sound line (some (name, value)) header cut_is is =
+    elim (bool_cases (is_token name && all_are is_value_byte value)) [
+    | inr bad ↦ let fails = rw bad at is in absurd cc
+    | inl good ↦
+        let done : some (lower name, trim value) ≡ some header = rw good at is in
+        (name, value, split-sound 58 line name value cut_is ∙ sym (append_assoc name (bytes ":") value),
+          grind_qf, grind_qf, cc) ]
+
+header-sound : (line : List ℕ) (header : Header) → read_header line ≡ some header → IsSent line header
+header-sound line header is = header_from-sound line (split 58 line) header refl is
+
+then-from : (header : Option Header) (later : Head) (headers : List Header) (rest : List ℕ)
+    → header_then header later ≡ head_is headers rest
+    → (first : Header) × (others : List Header) × (header ≡ some first)
+      × (later ≡ head_is others rest) × (headers ≡ first ∷ others)
+then-from none later headers rest is = absurd cc
+then-from (some first) (head_is others after) headers rest is = (first, others, refl, cc, cc)
+then-from (some first) head_later headers rest is = absurd cc
+then-from (some first) (head_fails _) headers rest is = absurd cc
+
+-- The input's text up to the empty line, and what follows it.
+AreSent : (max_line left : ℕ) (input : List ℕ) (headers : List Header) (rest : List ℕ) → Type 0
+AreSent max_line left input headers rest =
+    (sent : List (List ℕ × List ℕ)) × (input ≡ header_lines sent ++ crlf ++ rest)
+    × AreHeaders max_line sent headers × (length headers ≤ left)
+
+one_more_line : (line rest lines name value : List ℕ) (more : List ℕ)
+    → line ≡ name ++ bytes ":" ++ value → rest ≡ lines ++ crlf ++ more
+    → line ++ 13 ∷ 10 ∷ rest ≡ name ++ bytes ":" ++ value ++ crlf ++ lines ++ crlf ++ more
+one_more_line line rest lines name value more line_is rest_is =
+    let whole = name ++ bytes ":" ++ value in
+    ap (λ it. it ++ 13 ∷ 10 ∷ rest) line_is
+    ∙ ap (λ it. whole ++ 13 ∷ 10 ∷ it) (rest_is ∙ append_assoc lines crlf more)
+    ∙ sym (append_assoc (whole ++ crlf ++ lines) crlf more
+      ∙ append_assoc (whole ++ crlf) lines (crlf ++ more)
+      ∙ append_assoc whole crlf (lines ++ (crlf ++ more)))
+
+headers-sound : (max_line left : ℕ) (input : List ℕ) (it : Cut) (headers : List Header) (rest : List ℕ)
+    → cut max_line input ≡ it → headers_after max_line left it ≡ head_is headers rest
+    → AreSent max_line left input headers rest
+unfolding AreSent IsSent
+headers-sound max_line left input cut_later headers rest _ is = absurd cc
+headers-sound max_line left input (cut_fails _) headers rest _ is = absurd cc
+headers-sound max_line left input (cut_at [] after) headers rest cut_is is =
+    let empty : headers ≡ [] = cc in
+    let same_rest : after ≡ rest = cc in
+    let (text, _) = cut-sound max_line input [] after cut_is in
+    rw empty ([], text ∙ ap (λ it. 13 ∷ 10 ∷ it) same_rest, tt, omega)
+headers-sound max_line zero input (cut_at (_ ∷ _) after) headers rest _ is = absurd cc
+headers-sound max_line (suc left) input (cut_at (b ∷ line) after) headers rest cut_is is =
+    let (first, others, header_is, later_is, headers_are) =
+      then-from (read_header (b ∷ line)) (headers_after max_line left (cut max_line after)) headers rest is in
+    let (name, value, line_is, token, clean, first_is) = header-sound (b ∷ line) first header_is in
+    let (sent, after_is, fields, count) =
+      headers-sound max_line left after (cut max_line after) others rest refl later_is in
+    let (text, fits) = cut-sound max_line input (b ∷ line) after cut_is in
+    let size : length (b ∷ line) ≡ length name + 1 + length value =
+      ap length line_is ∙ length-append (name ++ bytes ":") value ∙ ap (λ it. it + length value) (length-append name (bytes ":")) in
+    let sized : length name + 1 + length value ≤ max_line = omega (size, fits) in
+    let counted : length headers ≤ suc left = omega (ap length headers_are, count) in
+    ((name, value) ∷ sent,
+      text ∙ one_more_line (b ∷ line) after (header_lines sent) name value rest line_is after_is,
+      subst (AreHeaders max_line ((name, value) ∷ sent)) (sym headers_are) ((token, clean, sized, first_is), fields),
+      counted)
+
+-- ---- The body
+
+IsSize : (max_body : ℕ) (lengths : List (List ℕ)) (size : ℕ) → Type 0
+IsSize max_body lengths size =
+    (((lengths ≡ []) × (size ≡ 0))
+      ⊎ ((digits : List ℕ) × (lengths ≡ [ digits ]) × (is_empty digits ≡ false)
+        × (all_are is_digit digits ≡ true) × (decimal digits ≡ size)))
+    × (size ≤ max_body)
+
+size_from-sound : (max_body : ℕ) (lengths : List (List ℕ)) (size : ℕ)
+    → size_from max_body lengths ≡ size_is size → IsSize max_body lengths size
+unfolding IsSize
+size_from-sound max_body [] size is = let none : size ≡ 0 = cc in (inl (refl, none), omega)
+size_from-sound max_body (_ ∷ _ ∷ _) size is = absurd cc
+size_from-sound max_body (digits ∷ []) size is =
+    elim (bool_cases (not (is_empty digits) && all_are is_digit digits)) [
+    | inr bad ↦ let fails = rw bad at is in absurd cc
+    | inl good ↦ elim (bool_cases (leb (decimal digits) max_body)) [
+      | inr large ↦ let fails = rw (good, large) at is in absurd cc
+      | inl small ↦
+          let done : size_is (decimal digits) ≡ size_is size = rw (good, small) at is in
+          let size_is_it : decimal digits ≡ size = cc in
+          let bound : decimal digits ≤ max_body = grind_qf in
+          (inr (digits, refl, grind_qf, grind_qf, size_is_it), omega (size_is_it, bound)) ] ]
+
+read_size-sound : (max_body : ℕ) (headers : List Header) (size : ℕ)
+    → read_size max_body headers ≡ size_is size
+    → (values_of (bytes "transfer-encoding") headers ≡ [])
+      × (length (values_of (bytes "host") headers) ≡ 1)
+      × IsSize max_body (values_of (bytes "content-length") headers) size
+read_size-sound max_body headers size is =
+    elim (bool_cases (eqb (length (values_of (bytes "transfer-encoding") headers)) 0)) [
+    | inr some_te ↦ let fails = rw some_te at is in absurd cc
+    | inl no_te ↦ elim (bool_cases (eqb (length (values_of (bytes "host") headers)) 1)) [
+      | inr bad ↦ let fails = rw (no_te, bad) at is in absurd cc
+      | inl one ↦
+          let none : length (values_of (bytes "transfer-encoding") headers) ≡ 0 = grind_qf in
+          ((length-eq-zero_iff _).0 none, grind_qf, size_from-sound max_body _ size (rw (no_te, one) at is)) ] ]
+
+pub read_size-small : (max_body : ℕ) (headers : List Header) (size : ℕ)
+    → read_size max_body headers ≡ size_is size → size ≤ max_body
+unfolding IsSize
+read_size-small max_body headers size is =
+    let (_, _, (_, small)) = read_size-sound max_body headers size is in small
+
+-- ---- The whole request
+
+assemble : (line lines body extra rest later input : List ℕ)
+    → input ≡ line ++ 13 ∷ 10 ∷ rest → rest ≡ lines ++ crlf ++ later → later ≡ body ++ extra
+    → input ≡ line ++ crlf ++ lines ++ crlf ++ body ++ extra
+assemble line lines body extra rest later input input_is rest_is later_is =
+    input_is
+    ∙ ap (λ it. line ++ 13 ∷ 10 ∷ it)
+      (rest_is ∙ append_assoc lines crlf later ∙ ap (λ it. lines ++ (crlf ++ it)) later_is)
+    ∙ sym (append_assoc (line ++ crlf ++ lines ++ crlf) body extra
+      ∙ append_assoc (line ++ crlf ++ lines) crlf (body ++ extra)
+      ∙ append_assoc (line ++ crlf) lines (crlf ++ (body ++ extra))
+      ∙ append_assoc line crlf (lines ++ (crlf ++ (body ++ extra))))
+
+with_body-sound : (limits : Limits) (input method target : List ℕ) (headers : List Header)
+    (line rest later : List ℕ) (size : Size) (request : Request) (used : ℕ)
+    → input ≡ line ++ 13 ∷ 10 ∷ rest → length line ≤ limits.max_line
+    → line ≡ method ++ bytes " " ++ target ++ bytes " HTTP/1.1"
+    → is_token method ≡ true → is_target target ≡ true
+    → AreSent limits.max_line limits.max_headers rest headers later
+    → read_size limits.max_body headers ≡ size
+    → with_body input method target headers later size ≡ Complete request used
+    → IsMessage limits request (take used input)
+unfolding AreSent IsSize
+with_body-sound limits input method target headers line rest later (size_fails _) request used
+  _ _ _ _ _ _ _ is = absurd cc
+with_body-sound limits input method target headers line rest later (size_is size) request used
+  input_is fits line_is token good (sent, rest_is, fields, count) size_at is =
+    elim (bool_cases (leb size (length later))) [
+    | inr short ↦ let waits = rw short at is in absurd cc
+    | inl enough ↦
+        let body = take size later in
+        let extra = drop size later in
+        let made : Request = record { method = method; target = target; headers = headers; body = body } in
+        let done : Complete made (length input - length extra) ≡ Complete request used = rw enough at is in
+        let request_is : made ≡ request = cc in
+        let used_is : length input - length extra ≡ used = cc in
+        let there : size ≤ length later = grind_qf in
+        let sized : length body ≡ size = length-take_of_le size later there in
+        let text = message_bytes method target sent body in
+        let whole : input ≡ text ++ extra =
+          assemble line (header_lines sent) body extra rest later input input_is rest_is (sym (take-append-drop size later))
+          ∙ ap (λ it. it ++ crlf ++ header_lines sent ++ crlf ++ body ++ extra) line_is in
+        let all_used : used ≡ length text = omega (used_is, ap length whole ∙ length-append text extra) in
+        let taken : take used input ≡ text = ap (λ it. take it input) all_used ∙ ap (take (length text)) whole ∙ take_left text extra in
+        let (no_te, one_host, (lengths, small)) = read_size-sound limits.max_body headers size size_at in
+        let line_size : length line ≡ length method + length target + 10 =
+          omega (ap length line_is, length-append (method ++ bytes " " ++ target) (bytes " HTTP/1.1"),
+            length-append (method ++ bytes " ") target, length-append method (bytes " ")) in
+        let has_length : HasLength headers body =
+          elim lengths [
+          | inl (no_length, is_zero) ↦ inl (no_length, ap (λ it. take it later) is_zero)
+          | inr (digits, at, some_digit, all_digits, value) ↦
+              inr (digits, at, some_digit, all_digits, value ∙ sym sized) ] in
+        subst (λ it. IsMessage limits it (take used input)) request_is
+          (sent, taken, token, good, fields, no_te, one_host, has_length, omega (line_size, fits), count, omega (sized, small)) ]
+
+with_head-sound : (limits : Limits) (input method target line rest : List ℕ) (it : Head)
+    (request : Request) (used : ℕ)
+    → input ≡ line ++ 13 ∷ 10 ∷ rest → length line ≤ limits.max_line
+    → line ≡ method ++ bytes " " ++ target ++ bytes " HTTP/1.1"
+    → is_token method ≡ true → is_target target ≡ true
+    → read_headers limits.max_line limits.max_headers rest ≡ it
+    → with_head limits input method target it ≡ Complete request used
+    → IsMessage limits request (take used input)
+with_head-sound limits input method target line rest head_later request used _ _ _ _ _ _ is = absurd cc
+with_head-sound limits input method target line rest (head_fails _) request used _ _ _ _ _ _ is = absurd cc
+with_head-sound limits input method target line rest (head_is headers later) request used
+  input_is fits line_is token good head_at is =
+    with_body-sound limits input method target headers line rest later (read_size limits.max_body headers)
+      request used input_is fits line_is token good
+      (headers-sound limits.max_line limits.max_headers rest (cut limits.max_line rest) headers later refl head_at)
+      refl is
+
+with_start-sound : (limits : Limits) (input line rest : List ℕ) (it : Start) (request : Request) (used : ℕ)
+    → input ≡ line ++ 13 ∷ 10 ∷ rest → length line ≤ limits.max_line → read_start line ≡ it
+    → with_start limits input rest it ≡ Complete request used
+    → IsMessage limits request (take used input)
+with_start-sound limits input line rest (start_fails _) request used _ _ _ is = absurd cc
+with_start-sound limits input line rest (starts method target) request used input_is fits start_is is =
+    let (line_is, token, good) = start-sound line method target start_is in
+    with_head-sound limits input method target line rest
+      (read_headers limits.max_line limits.max_headers rest) request used input_is fits line_is token good refl is
+
+with_line-sound : (limits : Limits) (input : List ℕ) (it : Cut) (request : Request) (used : ℕ)
+    → cut limits.max_line input ≡ it → with_line limits input it ≡ Complete request used
+    → IsMessage limits request (take used input)
+with_line-sound limits input cut_later request used _ is = absurd cc
+with_line-sound limits input (cut_fails _) request used _ is = absurd cc
+with_line-sound limits input (cut_at line rest) request used cut_is is =
+    let (input_is, fits) = cut-sound limits.max_line input line rest cut_is in
+    with_start-sound limits input line rest (read_start line) request used input_is fits refl is
+
+pub parse-sound : (limits : Limits) (input : List ℕ) (request : Request) (used : ℕ)
+    → parse limits input ≡ Complete request used → IsMessage limits request (take used input)
+parse-sound limits input request used is =
+    with_line-sound limits input (cut limits.max_line input) request used refl is

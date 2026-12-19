@@ -1,0 +1,119 @@
+//! Ordinary tests, with malformed and hostile input.
+
+use crate::{Kind, Limits, Outcome, Reason, Request, Response, Status, parse, same_secret};
+
+fn limits() -> Limits {
+    Limits { max_line: 40, max_headers: 3, max_body: 8 }
+}
+
+#[partial]
+fn reason(input: &[u8]) -> u32 {
+    match parse(input, &limits()) {
+        Outcome::Complete(_, _) => 0,
+        Outcome::Incomplete => 1,
+        Outcome::Rejected(Reason::BadLineEnd) => 2,
+        Outcome::Rejected(Reason::LineTooLong) => 3,
+        Outcome::Rejected(Reason::BadRequestLine) => 4,
+        Outcome::Rejected(Reason::BadVersion) => 5,
+        Outcome::Rejected(Reason::BadHeader) => 6,
+        Outcome::Rejected(Reason::TooManyHeaders) => 7,
+        Outcome::Rejected(Reason::TransferEncoding) => 8,
+        Outcome::Rejected(Reason::BadHost) => 9,
+        Outcome::Rejected(Reason::BadLength) => 10,
+        Outcome::Rejected(Reason::RepeatedLength) => 11,
+        Outcome::Rejected(Reason::BodyTooLong) => 12,
+    }
+}
+
+#[partial]
+fn whole(input: &[u8]) -> (Request, usize) {
+    match parse(input, &limits()) {
+        Outcome::Complete(request, used) => (request, used),
+        _ => panic!("not whole"),
+    }
+}
+
+#[test]
+#[partial]
+fn reads_a_request_and_leaves_the_rest() {
+    let (request, used) = whole(b"POST /a HTTP/1.1\r\nHOST: \t x \r\nContent-Length: 3\r\n\r\nabcGET /");
+    assert!(request.method == b"POST" && request.target == b"/a" && request.body == b"abc");
+    assert!(request.headers.len() > 0);
+    assert!(request.headers[0].0 == b"host" && request.headers[0].1 == b"x");
+    assert!(used == 54);
+}
+
+#[test]
+#[partial]
+fn waits_for_every_prefix() {
+    let input = b"POST /a HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\n\r\nabc";
+    for n in 0..input.len() {
+        assert!(reason(&input[..n]) == 1);
+    }
+    assert!(reason(input) == 0);
+}
+
+#[test]
+#[partial]
+fn refuses_smuggling() {
+    assert!(reason(b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\nTransfer-Encoding: chunked\r\n\r\nabc") == 8);
+    assert!(reason(b"POST / HTTP/1.1\r\nHost: x\r\ntransfer-encoding: x\r\n\r\n") == 8);
+    assert!(reason(b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\nContent-Length: 3\r\n\r\nabc") == 11);
+    assert!(reason(b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3, 3\r\n\r\nabc") == 10);
+    assert!(reason(b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: +3\r\n\r\nabc") == 10);
+    assert!(reason(b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length:\r\n\r\n") == 10);
+}
+
+#[test]
+#[partial]
+fn refuses_bad_lines() {
+    assert!(reason(b"GET / HTTP/1.1\nHost: x\n\n") == 2);
+    assert!(reason(b"GET / HTTP/1.1\rHost: x\r\n\r\n") == 2);
+    assert!(reason(b"GET / HTTP/1.1\r\nHost: x\n\r\n") == 2);
+    assert!(reason(b"GET / HTTP/1.1\r\nHost: x\r\n y\r\n\r\n") == 6);
+    assert!(reason(b"GET / HTTP/1.1\r\nHost : x\r\n\r\n") == 6);
+    assert!(reason(b"GET / HTTP/1.1\r\nHost: a\x00b\r\n\r\n") == 6);
+    assert!(reason(b"GET / HTTP/1.1\r\n: x\r\n\r\n") == 6);
+    assert!(reason(b"\r\n") == 4);
+    assert!(reason(b"GET  / HTTP/1.1\r\n") == 4);
+    assert!(reason(b"GET x HTTP/1.1\r\n") == 4);
+    assert!(reason(b"GET / HTTP/1.0\r\n") == 5);
+    assert!(reason(b"GET / x HTTP/1.1\r\n") == 5);
+}
+
+#[test]
+#[partial]
+fn keeps_to_the_limits() {
+    assert!(reason(b"GET /aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") == 3);
+    assert!(reason(b"GET / HTTP/1.1\r\nHost: x\r\na: 1\r\nb: 2\r\nc: 3\r\n") == 7);
+    assert!(reason(b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 9\r\n\r\n") == 12);
+    assert!(reason(b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 99999999999999999999\r\n\r\n") == 12);
+    assert!(reason(b"GET / HTTP/1.1\r\n\r\n") == 9);
+    assert!(reason(b"GET / HTTP/1.1\r\nHost: x\r\nHost: x\r\n\r\n") == 9);
+}
+
+#[test]
+#[partial]
+fn compares_secrets() {
+    assert!(same_secret(b"", b"") && same_secret(b"abc", b"abc"));
+    for other in [&b""[..], b"ab", b"abcd", b"abd", b"xbc", b"ABC"] {
+        assert!(!same_secret(b"abc", other));
+    }
+}
+
+#[test]
+#[partial]
+fn never_sends_a_broken_header() {
+    let mut response = Response::new(Status::Success, Kind::Text, b"hi".to_vec());
+    assert!(!response.add_header(b"X-A", b"1\r\nSet-Cookie: a"));
+    assert!(!response.add_header(b"X-A\r\nB", b"1"));
+    assert!(!response.add_header(b"", b"1"));
+    for name in [&b"Content-LENGTH"[..], b"transfer-encoding", b"Connection", b"Content-Type", b"X-Content-Type-Options"] {
+        assert!(!response.add_header(name, b"1"));
+    }
+    assert!(response.add_header(b"X-A", b"1"));
+    assert!(
+        response.serialize()
+            == b"HTTP/1.1 200 OK\r\nX-A: 1\r\nContent-Type: text/plain; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi"
+    );
+}

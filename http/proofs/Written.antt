@@ -1,0 +1,68 @@
+-- The serializer's loop and its last lines together write what `specs/Serialize.antt` says.
+from Prim.Native.Nat use ℕ
+from Rattle.http.specs.Parse use Header
+from Rattle.http.specs.Serialize use
+    AreSendable, Response, decimal_text, field_lines, head_lines, kind_text, may_send, serialize, status_text,
+    with_breaks
+from native.List use length
+from std.Bool use true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from text.TextBytes use bytes
+
+pub sendable-append : (headers : List Header) (name value : List ℕ)
+    → AreSendable headers → may_send name value ≡ true → AreSendable (headers ++ [ (name, value) ])
+sendable-append [] name value _ is = (is, tt)
+sendable-append ((_, _) ∷ rest) name value (first, later) is = (first, sendable-append rest name value later is)
+
+breaks-append : (one more : List (List ℕ)) → with_breaks (one ++ more) ≡ with_breaks one ++ with_breaks more
+breaks-append [] more = refl
+breaks-append (line ∷ one) more = grind only (append_assoc, breaks-append one more)
+
+pub fields-next : (out name value : List ℕ) (left rest : List Header)
+    → left ≡ (name, value) ∷ rest
+    → out ++ with_breaks (field_lines left)
+      ≡ ((((out ++ name) ++ bytes ": ") ++ value) ++ bytes "\r\n") ++ with_breaks (field_lines rest)
+fields-next out name value left rest steps =
+    let later = with_breaks (field_lines rest) in
+    let first : with_breaks (field_lines ((name, value) ∷ rest))
+        ≡ (name ++ bytes ": " ++ value) ++ bytes "\r\n" ++ later = refl in
+    ap (λ it. out ++ with_breaks (field_lines it)) steps ∙ ap (λ it. out ++ it) first
+    ∙ joined (bytes ": ") (bytes "\r\n") later
+  where
+    joined : (colon crlf later : List ℕ)
+        → out ++ ((name ++ colon ++ value) ++ crlf ++ later) ≡ ((((out ++ name) ++ colon) ++ value) ++ crlf) ++ later
+    joined colon crlf later = grind only append_assoc
+
+joins : (front start status fields mime kind sniff label digits close crlf body : List ℕ)
+    → front ≡ start ++ status ++ crlf ++ fields
+    → (((((front ++ mime) ++ kind) ++ (crlf ++ sniff ++ crlf ++ label)) ++ digits) ++ (crlf ++ close ++ crlf ++ crlf))
+        ++ body
+      ≡ ((start ++ status) ++ crlf
+          ++ (fields
+            ++ ((mime ++ kind) ++ crlf ++ ((sniff ++ crlf) ++ ((label ++ digits) ++ crlf ++ (close ++ crlf ++ []))))))
+        ++ crlf ++ body
+joins front start status fields mime kind sniff label digits close crlf body is =
+    rw is (grind only (append_assoc, append-nil))
+
+-- `front` is the status line and the fields.
+pub serialize-is : (response : Response) (front : List ℕ)
+    → front
+      ≡ bytes "HTTP/1.1 " ++ status_text response.status ++ bytes "\r\n"
+        ++ with_breaks (field_lines response.headers)
+    → (((((front ++ bytes "Content-Type: ") ++ kind_text response.kind)
+            ++ bytes "\r\nX-Content-Type-Options: nosniff\r\nContent-Length: ")
+          ++ decimal_text (length response.body))
+        ++ bytes "\r\nConnection: close\r\n\r\n") ++ response.body
+      ≡ serialize response
+serialize-is response front is =
+    let crlf = bytes "\r\n" in
+    let kinds : List (List ℕ) = [ bytes "Content-Type: " ++ kind_text response.kind,
+      bytes "X-Content-Type-Options: nosniff",
+      bytes "Content-Length: " ++ decimal_text (length response.body), bytes "Connection: close" ] in
+    joins front (bytes "HTTP/1.1 ") (status_text response.status) (with_breaks (field_lines response.headers))
+        (bytes "Content-Type: ") (kind_text response.kind) (bytes "X-Content-Type-Options: nosniff")
+        (bytes "Content-Length: ") (decimal_text (length response.body)) (bytes "Connection: close") crlf
+        response.body is
+    ∙ sym (ap (λ it. ((bytes "HTTP/1.1 " ++ status_text response.status) ++ crlf ++ it) ++ crlf ++ response.body)
+      (breaks-append (field_lines response.headers) kinds))

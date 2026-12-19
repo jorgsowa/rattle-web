@@ -1,0 +1,405 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Answers {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.http.crate.needs {𝓁} as goal
+from Rattle.http.crate.proofs.Fields use decimal-text, decimal_text-digit, decimal_text-step, head-unbroken
+from Rattle.http.crate.proofs.Reads use
+    bad_header, body-short, body-whole, bounded-from, lines-end, lines-fails, lines-later, message-from,
+    one_more, stable-from, too_many
+from Rattle.http.crate.proofs.Rules use default_tactic
+from Rattle.http.crate.proofs.Turns use
+    at_from, back-next, back-stops, cut-ends, cut-feed_alone, cut-next, cut-return_feed, cut-return_last,
+    cut-return_other, cut-too_long, front-ends, front-next, front-stops, same-gathers, same-next, same-stops,
+    same-unequal, seen-hit, seen-miss, split-ends, split-next, split-stops, too_large, wraps
+from Rattle.http.crate.proofs.Written use sendable-append, serialize-is
+from Rattle.http.specs.Parse use
+    cut, cut_at, cut_fails, cut_later, decimal, decimal_from, is_blank, parse, read_header, read_size, same,
+    size_fails, size_is, trim_back, trim_front, with_body
+from Rattle.http.specs.Serialize use field_lines, may_send, status_text, with_breaks
+from native.List use drop, drop-take, length, length-drop, take, take_of_length-le
+from std.Bool use false, true
+from std.List use List, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from text.TextBytes use bytes
+
+pub bytes-same-returns-then-len-len : goal.bytes-same-returns-then-len-len-goal
+bytes-same-returns-then-len-len known =
+    same-unequal known.args.one.now known.args.other.now
+      (λ is. known.if-len-len.is (known.len.ensures.value ∙ is ∙ sym known.len-2.ensures.value))
+
+pub bytes-same_secret-returns-then-len-len : goal.bytes-same_secret-returns-then-len-len-goal
+bytes-same_secret-returns-then-len-len known =
+    same-unequal known.args.one.now known.args.other.now
+      (λ is. known.if-len-len.is (known.len.ensures.value ∙ is ∙ sym known.len-2.ensures.value))
+
+pub bytes-same-returns-then-one-other : goal.bytes-same-returns-then-one-other-goal
+bytes-same-returns-then-one-other known =
+    same-stops known.args.one.now known.args.other.now known.loop-i.i known.element-one.is known.element-other.is
+      known.loop-i.invariant known.if-one-other.is
+
+pub bytes-same-loop-i-preserved : goal.bytes-same-loop-i-preserved-goal
+bytes-same-loop-i-preserved known =
+    rw (wraps known.loop-i.i known.len-3.result _ known.loop-i-test.is known.len-3.range)
+      (same-next known.args.one.now known.args.other.now known.loop-i.i known.element-one.is known.element-other.is
+        known.loop-i.invariant known.if-one-other.is)
+
+pub bytes-same_secret-loop-i-preserved : goal.bytes-same_secret-loop-i-preserved-goal
+bytes-same_secret-loop-i-preserved known =
+    rw (wraps known.loop-i.i known.len-3.result _ known.loop-i-test.is known.len-3.range)
+      (same-gathers known.args.one.now known.args.other.now known.loop-i.i known.element-one.is known.element-other.is
+        known.loop-i.invariant known.equal.is)
+
+pub bytes-trim-loop-start-preserved : goal.bytes-trim-loop-start-preserved-goal
+bytes-trim-loop-start-preserved known =
+    let (fits, so_far) = known.loop-start.invariant in
+    let blank : is_blank known.element-text.value ≡ true = elim known.after-if-text-eq32.branch [
+      | inl way ↦ rw way.if-text-eq32.is refl
+      | inr way ↦ rw way.if-text-eq9.is refl ] in
+    rw known.start.is
+      (grind default_tactic,
+        so_far ∙ front-next known.args.text.now known.loop-start.start known.element-text.is blank)
+
+pub bytes-trim-loop-end-init : goal.bytes-trim-loop-end-init-goal
+bytes-trim-loop-end-init known =
+    let text = known.args.text.now in
+    let start = known.loop-start.start in
+    let (fits, so_far) = known.loop-start.invariant in
+    let stops : trim_front (drop start text) ≡ drop start text = elim known.not-then-start-len.branch [
+      | inl way ↦ front-ends text start (grind default_tactic)
+      | inr way ↦
+          front-stops text start way.element-text.is (grind_qf only (way.if-text-eq32.is, way.if-text-eq9.is)) ] in
+    let left = length-drop start text in
+    let whole : take (length text - start) (drop start text) ≡ drop start text =
+      take_of_length-le (drop start text) omega in
+    rw known.len-end.ensures.value (fits, omega, so_far ∙ stops, ap trim_back (sym whole))
+
+pub bytes-trim-loop-end-preserved : goal.bytes-trim-loop-end-preserved-goal
+bytes-trim-loop-end-preserved known =
+    let text = known.args.text.now in
+    let start = known.loop-start.start in
+    let end = known.loop-end.end in
+    let rest = drop start text in
+    let (ordered, fits, front, back) = known.loop-end.invariant in
+    let before : start ≤ end - 1 = omega known.if-end-start.is in
+    let one : end - start ≡ end - 1 - start + 1 = omega known.if-end-start.is in
+    let blank : is_blank known.element-text.value ≡ true =
+      elim known.after-if-text-eq32-then-end-start.branch [
+      | inl way ↦ rw way.if-text-eq32-then-end-start.is refl
+      | inr way ↦ rw way.if-text-eq9-else-text-eq32.is refl ] in
+    rw known.end.is
+      (before, omega, front,
+        back ∙ ap (λ m. trim_back (take m rest)) one
+        ∙ back-next rest (end - 1 - start) (at_from text start (end - 1) before known.element-text.is) blank)
+
+pub bytes-trim-returns : goal.bytes-trim-returns-goal
+bytes-trim-returns known =
+    let text = known.args.text.now in
+    let start = known.loop-start.start in
+    let end = known.loop-end.end in
+    let rest = drop start text in
+    let (ordered, fits, front, back) = known.loop-end.invariant in
+    let got : known.index.result.now ≡ take (end - start) rest = grind (default_tactic, drop-take) in
+    let stops : trim_back (take (end - start) rest) ≡ take (end - start) rest = elim known.not-then-end-start.branch [
+      | inl way ↦
+          let empty : end - start ≡ 0 = omega way.if-end-start.is in
+          rw empty refl
+      | inr way ↦
+          let before : start ≤ end - 1 = omega way.if-end-start.is in
+          let one : end - start ≡ end - 1 - start + 1 = omega way.if-end-start.is in
+          rw one
+            (back-stops rest (end - 1 - start) (at_from text start (end - 1) before way.element-text.is)
+              (grind_qf only (way.if-text-eq32-then-end-start.is, way.if-text-eq9-else-text-eq32.is))) ] in
+    got ∙ sym (ap trim_back front ∙ back ∙ stops)
+
+pub line-cut-returns-then-i-len : goal.line-cut-returns-then-i-len-goal
+line-cut-returns-then-i-len known =
+    let (roomy, fits, so_far) = known.loop-i.invariant in
+    cut-return_last known.args.room known.args.input.now known.loop-i.i so_far known.element-input.is known.if-b-eq13.is
+      (known.if-i-len.is ∙ known.len-then-b-eq13.ensures.value)
+
+pub line-cut-returns-then-input-eq10 : goal.line-cut-returns-then-input-eq10-goal
+line-cut-returns-then-input-eq10 known =
+    let (roomy, fits, so_far) = known.loop-i.invariant in
+    (grind default_tactic,
+      cut-return_feed known.args.room known.args.input.now known.loop-i.i so_far known.element-input.is known.if-b-eq13.is
+        (known.element-input-2.is ∙ ap some known.if-input-eq10.is))
+
+pub line-cut-returns-then-b-eq13 : goal.line-cut-returns-then-b-eq13-goal
+line-cut-returns-then-b-eq13 known =
+    let (roomy, fits, so_far) = known.loop-i.invariant in
+    cut-return_other known.args.room known.args.input.now known.loop-i.i so_far known.element-input.is known.if-b-eq13.is
+      known.element-input-2.is known.if-input-eq10.is
+
+pub line-cut-returns-then-b-eq10 : goal.line-cut-returns-then-b-eq10-goal
+line-cut-returns-then-b-eq10 known =
+    let (roomy, fits, so_far) = known.loop-i.invariant in
+    cut-feed_alone known.args.room known.args.input.now known.loop-i.i so_far known.element-input.is known.if-b-eq10.is
+
+pub line-cut-returns-then-i-room : goal.line-cut-returns-then-i-room-goal
+line-cut-returns-then-i-room known =
+    let (roomy, fits, so_far) = known.loop-i.invariant in
+    cut-too_long known.args.room known.args.input.now known.loop-i.i so_far known.element-input.is
+      known.if-b-eq13.is known.if-b-eq10.is known.if-i-room.is
+
+pub line-cut-loop-i-preserved : goal.line-cut-loop-i-preserved-goal
+line-cut-loop-i-preserved known =
+    let (roomy, fits, so_far) = known.loop-i.invariant in
+    rw known.i.is
+      (grind default_tactic, grind default_tactic,
+        cut-next known.args.room known.args.input.now known.loop-i.i so_far known.element-input.is
+          known.if-b-eq13.is known.if-b-eq10.is roomy known.if-i-room.is)
+
+pub line-cut-returns : goal.line-cut-returns-goal
+line-cut-returns known =
+    let (roomy, fits, so_far) = known.loop-i.invariant in
+    cut-ends known.args.room known.args.input.now known.loop-i.i so_far (grind default_tactic)
+
+pub line-find-returns-then-text-mark : goal.line-find-returns-then-text-mark-goal
+line-find-returns-then-text-mark known =
+    (grind default_tactic,
+      split-stops known.args.mark known.args.text.now known.loop-i.i known.loop-i.invariant
+        known.element-text.is known.if-text-mark.is)
+
+pub line-find-loop-i-preserved : goal.line-find-loop-i-preserved-goal
+line-find-loop-i-preserved known =
+    rw (wraps known.loop-i.i known.len.result _ known.loop-i-test.is known.len.range)
+      (split-next known.args.mark known.args.text.now known.loop-i.i known.loop-i.invariant
+        known.element-text.is known.if-text-mark.is)
+
+pub line-find-returns : goal.line-find-returns-goal
+line-find-returns known =
+    split-ends known.args.mark known.args.text.now known.loop-i.i known.loop-i.invariant (grind default_tactic)
+
+pub request-look_up-loop-header-preserved : goal.request-look_up-loop-header-preserved-goal
+request-look_up-loop-header-preserved known =
+    let header = known.in-Some.field-0.now in
+    let steps : known.loop-header.header-iterator ≡ header ∷ known.borrow-next.new =
+      rw known.in-Some.is at known.next.ensures.value.lower in
+    elim known.if-same.branch [
+    | inl way ↦
+        let hit : same header.0 known.args.name.now ≡ true = grind default_tactic in
+        let value : way.deref-last.result.now ≡ header.1 = grind default_tactic in
+        rw (way.count-is, way.count.is, way.last-is, value)
+          (seen-hit known.args.name.now known.args.headers.now known.loop-header.header-iterator
+            known.borrow-next.new header.0 header.1 known.loop-header.count known.loop-header.invariant steps hit)
+    | inr way ↦
+        let miss : same header.0 known.args.name.now ≡ false = grind default_tactic in
+        rw (way.count-is, way.last-is)
+          (seen-miss known.args.name.now known.args.headers.now known.loop-header.header-iterator
+            known.borrow-next.new header.0 header.1 known.loop-header.count known.loop-header.invariant steps miss) ]
+
+pub request-decimal-returns-then-total-max : goal.request-decimal-returns-then-total-max-goal
+request-decimal-returns-then-total-max known =
+    let (_, _, so_far) = known.loop-b.invariant in
+    let digits = known.args.digits.now in
+    let b = known.in-Some.field-0.now in
+    let steps : known.loop-b.b-iterator ≡ b ∷ known.borrow-next.new =
+      rw known.in-Some.is at known.next.ensures.value.lower in
+    let grown : decimal digits ≡ decimal_from known.total.result known.borrow-next.new =
+      so_far ∙ ap (decimal_from known.loop-b.total) steps
+      ∙ ap (λ total. decimal_from total known.borrow-next.new) (sym known.total.is) in
+    rw (too_large digits known.borrow-next.new known.total.result known.args.max grown known.if-total-max.is) refl
+
+pub request-read-returns-in-Later-2 : goal.request-read-returns-in-Later-2-goal
+request-read-returns-in-Later-2 known =
+    let input = known.args.input.now in
+    let max_line = known.args.limits.now.max_line in
+    let (within, counted, so_far) = known.lines.invariant in
+    let rest : known.index-rest.result.now ≡ drop known.lines.at input = grind default_tactic in
+    let is : cut max_line (drop known.lines.at input) ≡ cut_later =
+      rw (known.in-Later-cut.is, rest) at known.cut-2.ensures.value in
+    lines-later known.args.limits.now known.args.input.now known.in-Ok.field-0.0 known.in-Ok.field-0.1 known.lines.headers known.lines.at so_far is
+
+pub request-read-returns-in-Fails-2 : goal.request-read-returns-in-Fails-2-goal
+request-read-returns-in-Fails-2 known =
+    let input = known.args.input.now in
+    let max_line = known.args.limits.now.max_line in
+    let (within, counted, so_far) = known.lines.invariant in
+    let rest : known.index-rest.result.now ≡ drop known.lines.at input = grind default_tactic in
+    let is : cut max_line (drop known.lines.at input) ≡ cut_fails known.in-Fails-cut.field-0 =
+      rw (known.in-Fails-cut.is, rest) at known.cut-2.ensures.value in
+    lines-fails known.args.limits.now known.args.input.now known.in-Ok.field-0.0 known.in-Ok.field-0.1 known.lines.headers known.lines.at so_far is
+
+pub request-read-returns-then-len-max_headers : goal.request-read-returns-then-len-max_headers-goal
+request-read-returns-then-len-max_headers known =
+    let input = known.args.input.now in
+    let max_line = known.args.limits.now.max_line in
+    let (within, counted, so_far) = known.lines.invariant in
+    let rest : known.index-rest.result.now ≡ drop known.lines.at input = grind default_tactic in
+    let n = known.in-At-cut.field-0 in
+    let found : (n + 2 ≤ length (drop known.lines.at input))
+        × (cut max_line (drop known.lines.at input)
+          ≡ cut_at (take n (drop known.lines.at input)) (drop (n + 2) (drop known.lines.at input))) =
+      rw (known.in-At-cut.is, rest) at known.cut-2.ensures.value in
+    let (fits, is) = found in
+    too_many known.args.limits.now known.args.input.now known.in-Ok.field-0.0 known.in-Ok.field-0.1 known.lines.headers known.lines.at so_far fits is
+      known.if-end-eq0.is (sym known.len.ensures.value ∙ known.if-len-max_headers.is)
+
+pub request-read-returns-in-None : goal.request-read-returns-in-None-goal
+request-read-returns-in-None known =
+    let input = known.args.input.now in
+    let max_line = known.args.limits.now.max_line in
+    let (within, counted, so_far) = known.lines.invariant in
+    let rest : known.index-rest.result.now ≡ drop known.lines.at input = grind default_tactic in
+    let n = known.in-At-cut.field-0 in
+    let found : (n + 2 ≤ length (drop known.lines.at input))
+        × (cut max_line (drop known.lines.at input)
+          ≡ cut_at (take n (drop known.lines.at input)) (drop (n + 2) (drop known.lines.at input))) =
+      rw (known.in-At-cut.is, rest) at known.cut-2.ensures.value in
+    let (fits, is) = found in
+    let line : known.index-2.result.now ≡ take n (drop known.lines.at input) =
+      grind (default_tactic, rest) in
+    let bad : read_header (take n (drop known.lines.at input)) ≡ none =
+      sym (rw line at known.read_header.ensures.value) ∙ known.in-None.is in
+    bad_header known.args.limits.now known.args.input.now known.in-Ok.field-0.0 known.in-Ok.field-0.1 known.lines.headers known.lines.at so_far fits is
+      known.if-end-eq0.is counted
+      (λ full. known.if-len-max_headers.is (known.len.ensures.value ∙ full)) bad
+
+pub request-read-lines-preserved : goal.request-read-lines-preserved-goal
+request-read-lines-preserved known =
+    let input = known.args.input.now in
+    let max_line = known.args.limits.now.max_line in
+    let (within, counted, so_far) = known.lines.invariant in
+    let rest : known.index-rest.result.now ≡ drop known.lines.at input = grind default_tactic in
+    let n = known.in-At-cut.field-0 in
+    let found : (n + 2 ≤ length (drop known.lines.at input))
+        × (cut max_line (drop known.lines.at input)
+          ≡ cut_at (take n (drop known.lines.at input)) (drop (n + 2) (drop known.lines.at input))) =
+      rw (known.in-At-cut.is, rest) at known.cut-2.ensures.value in
+    let (fits, is) = found in
+    let line : known.index-2.result.now ≡ take n (drop known.lines.at input) =
+      grind (default_tactic, rest) in
+    let good : read_header (take n (drop known.lines.at input)) ≡ some known.in-Some.field-0 =
+      sym (rw line at known.read_header.ensures.value) ∙ known.in-Some.is in
+    let left = length-drop known.lines.at input in
+    rw (known.at-2.is, known.push.ensures.value)
+      (omega, grind default_tactic,
+        one_more known.args.limits.now known.args.input.now known.in-Ok.field-0.0 known.in-Ok.field-0.1 known.lines.headers known.lines.at so_far fits is
+          known.if-end-eq0.is counted
+          (λ full. known.if-len-max_headers.is (known.len.ensures.value ∙ full)) good)
+
+pub request-read-returns-in-Err-2 : goal.request-read-returns-in-Err-2-goal
+request-read-returns-in-Err-2 known =
+    let input = known.args.input.now in
+    let max_line = known.args.limits.now.max_line in
+    let (within, counted, so_far) = known.lines.invariant in
+    let rest : known.index-rest.result.now ≡ drop known.lines.at input = grind default_tactic in
+    let n = known.in-At-cut.field-0 in
+    let found : (n + 2 ≤ length (drop known.lines.at input))
+        × (cut max_line (drop known.lines.at input)
+          ≡ cut_at (take n (drop known.lines.at input)) (drop (n + 2) (drop known.lines.at input))) =
+      rw (known.in-At-cut.is, rest) at known.cut-2.ensures.value in
+    let (fits, is) = found in
+    let headers : known.deref.result.now ≡ known.lines.headers = grind default_tactic in
+    let sized : read_size known.args.limits.now.max_body known.lines.headers ≡ size_fails known.in-Err-read_size.field-0 =
+      rw (known.in-Err-read_size.is, headers) at known.read_size.ensures.value in
+    sym (lines-end known.args.limits.now known.args.input.now known.in-Ok.field-0.0 known.in-Ok.field-0.1 known.lines.headers known.lines.at so_far fits is known.if-end-eq0.is sized)
+
+pub request-read-returns-then-len-size : goal.request-read-returns-then-len-size-goal
+request-read-returns-then-len-size known =
+    let input = known.args.input.now in
+    let max_line = known.args.limits.now.max_line in
+    let (within, counted, so_far) = known.lines.invariant in
+    let rest : known.index-rest.result.now ≡ drop known.lines.at input = grind default_tactic in
+    let n = known.in-At-cut.field-0 in
+    let found : (n + 2 ≤ length (drop known.lines.at input))
+        × (cut max_line (drop known.lines.at input)
+          ≡ cut_at (take n (drop known.lines.at input)) (drop (n + 2) (drop known.lines.at input))) =
+      rw (known.in-At-cut.is, rest) at known.cut-2.ensures.value in
+    let (fits, is) = found in
+    let headers : known.deref.result.now ≡ known.lines.headers = grind default_tactic in
+    let sized : read_size known.args.limits.now.max_body known.lines.headers ≡ size_is known.in-Ok-read_size.field-0 =
+      rw (known.in-Ok-read_size.is, headers) at known.read_size.ensures.value in
+    let after : parse known.args.limits.now input
+        ≡ with_body input known.in-Ok.field-0.0 known.in-Ok.field-0.1 known.lines.headers
+          (drop known.at-2.result input) (size_is known.in-Ok-read_size.field-0) =
+      rw known.at-2.is (lines-end known.args.limits.now known.args.input.now known.in-Ok.field-0.0 known.in-Ok.field-0.1 known.lines.headers known.lines.at so_far fits is known.if-end-eq0.is sized) in
+    body-short known.args.limits.now known.args.input.now known.in-Ok.field-0.0 known.in-Ok.field-0.1 known.lines.headers
+      known.at-2.result known.in-Ok-read_size.field-0 after
+      (rw known.len-2.ensures.value at known.if-len-size.is)
+
+pub request-read-returns : goal.request-read-returns-goal
+request-read-returns known =
+    let input = known.args.input.now in
+    let max_line = known.args.limits.now.max_line in
+    let (within, counted, so_far) = known.lines.invariant in
+    let rest : known.index-rest.result.now ≡ drop known.lines.at input = grind default_tactic in
+    let n = known.in-At-cut.field-0 in
+    let found : (n + 2 ≤ length (drop known.lines.at input))
+        × (cut max_line (drop known.lines.at input)
+          ≡ cut_at (take n (drop known.lines.at input)) (drop (n + 2) (drop known.lines.at input))) =
+      rw (known.in-At-cut.is, rest) at known.cut-2.ensures.value in
+    let (fits, is) = found in
+    let headers : known.deref.result.now ≡ known.lines.headers = grind default_tactic in
+    let sized : read_size known.args.limits.now.max_body known.lines.headers ≡ size_is known.in-Ok-read_size.field-0 =
+      rw (known.in-Ok-read_size.is, headers) at known.read_size.ensures.value in
+    let after : parse known.args.limits.now input
+        ≡ with_body input known.in-Ok.field-0.0 known.in-Ok.field-0.1 known.lines.headers
+          (drop known.at-2.result input) (size_is known.in-Ok-read_size.field-0) =
+      rw known.at-2.is (lines-end known.args.limits.now known.args.input.now known.in-Ok.field-0.0 known.in-Ok.field-0.1 known.lines.headers known.lines.at so_far fits is known.if-end-eq0.is sized) in
+    let size = known.in-Ok-read_size.field-0 in
+    let body : known.to_vec-body.result ≡ take size (drop known.at-2.result input) =
+      grind (default_tactic, drop-take) in
+    let left = length-drop known.lines.at input in
+    let inside : known.at-2.result ≤ length input = rw known.at-2.is omega in
+    rw body
+      (body-whole known.args.limits.now known.args.input.now known.in-Ok.field-0.0 known.in-Ok.field-0.1 known.lines.headers
+        known.at-2.result size after inside (rw known.len-2.ensures.value at known.if-len-size.is))
+
+pub request-parse-returns-clause-message : goal.request-parse-returns-clause-message-goal
+request-parse-returns-clause-message known =
+    message-from known.args.limits.now known.args.input.now known.read.result known.read.ensures.value
+
+pub request-parse-returns-clause-bounded : goal.request-parse-returns-clause-bounded-goal
+request-parse-returns-clause-bounded known =
+    bounded-from known.args.limits.now known.args.input.now known.read.result known.read.ensures.value
+
+pub request-parse-returns-clause-stable : goal.request-parse-returns-clause-stable-goal
+request-parse-returns-clause-stable known =
+    stable-from known.args.limits.now known.args.input.now known.read.result known.read.ensures.value
+
+pub response-push_decimal-returns : goal.response-push_decimal-returns-goal
+response-push_decimal-returns known =
+    elim known.if-n-ge10.branch [
+    | inl way ↦ grind (default_tactic, decimal_text-step known.args.n way.if-n-ge10.is)
+    | inr way ↦
+        let small : known.args.n % 10 ≡ known.args.n = omega way.if-n-ge10.is in
+        grind (default_tactic, decimal_text-digit known.args.n way.if-n-ge10.is, small) ]
+
+pub response-impl-Response-add_header-invariant_of-self : goal.response-impl-Response-add_header-invariant_of-self-goal
+response-impl-Response-add_header-invariant_of-self known =
+    let name : known.to_vec.result ≡ known.args.name.now = grind default_tactic in
+    let value : known.to_vec-2.result ≡ known.args.value.now = grind default_tactic in
+    let sendable : may_send known.args.name.now known.args.value.now ≡ true =
+      sym known.may_send.ensures.value ∙ known.if-not-may_send.is in
+    record {
+      are_sendable = rw (known.push.ensures.value, name, value)
+        (sendable-append known.fields_of-self.headers known.args.name.now known.args.value.now
+          known.invariant_of-self.are_sendable sendable) }
+
+pub response-impl-Response-serialize-returns : goal.response-impl-Response-serialize-returns-goal
+response-impl-Response-serialize-returns known =
+    let self = known.fields_of-self in
+    let front : known.fields.out
+        ≡ bytes "HTTP/1.1 " ++ status_text self.status ++ bytes "\r\n" ++ with_breaks (field_lines self.headers) =
+      grind default_tactic in
+    rw known.fields_of-self.is
+      (let written = serialize-is
+        (record { status = self.status; kind = self.kind; headers = self.headers; body = self.body })
+        known.fields.out front in
+      grind (default_tactic, written))
+
+pub response-impl-Response-serialize-returns-clause-unbroken : goal.response-impl-Response-serialize-returns-clause-unbroken-goal
+response-impl-Response-serialize-returns-clause-unbroken known =
+    rw known.fields_of-self.is
+      (head-unbroken
+        (record {
+          status = known.fields_of-self.status; kind = known.fields_of-self.kind;
+          headers = known.fields_of-self.headers; body = known.fields_of-self.body })
+        known.invariant_of-self.are_sendable)
+
+pub response-impl-Response-serialize-returns-clause-framed : goal.response-impl-Response-serialize-returns-clause-framed-goal
+response-impl-Response-serialize-returns-clause-framed known =
+    decimal-text (length known.args.self.now.body)

@@ -1,0 +1,132 @@
+-- Facts about `specs/Serialize.antt`.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.http.specs.Parse use Header, all_are, decimal, decimal_from, is_token, is_token_byte, is_value_byte
+from Rattle.http.specs.Serialize use
+    AreSendable, AreUnbroken, Response, decimal_text, digits_within, field_lines, head_lines,
+    is_unbroken, kind_text, may_send, status_text
+from Rattle.http.types use
+    BadRequest, ContentTooLarge, Forbidden, HeadersTooLarge, Html, MethodNotAllowed, NotFound,
+    NotImplemented, SeeOther, Success, Text, VersionNotSupported, response-Kind as Kind,
+    response-Status as Status
+from native.Bool use eqb, ltb
+from native.Decide use ℕ_discrete
+from native.List use length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from text.TextBytes use bytes
+
+-- ---- Numbers
+
+pub digits-fuel : (f g n : ℕ) → n ≤ f → n ≤ g → digits_within f n ≡ digits_within g n
+digits-fuel zero zero n _ _ = refl
+digits-fuel zero (suc g) n low _ = let none : n ≡ 0 = omega in rw none refl
+digits-fuel (suc f) zero n _ low = let none : n ≡ 0 = omega in rw none refl
+digits-fuel (suc f) (suc g) n one other =
+    ap (λ it. cond (ltb n 10) [] it ++ [ 48 + n % 10 ]) (digits-fuel f g (n / 10) omega omega)
+
+-- One more digit, as a recursive writer adds it.
+pub decimal_text-step : (n : ℕ) → 10 ≤ n → decimal_text n ≡ decimal_text (n / 10) ++ [ 48 + n % 10 ]
+decimal_text-step zero large = absurd omega
+decimal_text-step (suc n) large =
+    let many : ltb (suc n) 10 ≡ false = grind_qf in
+    rw many (ap (λ it. it ++ [ 48 + suc n % 10 ]) (digits-fuel n (suc n / 10) (suc n / 10) omega omega))
+
+pub decimal_text-digit : (n : ℕ) → n < 10 → decimal_text n ≡ [ 48 + n ]
+decimal_text-digit zero _ = refl
+decimal_text-digit (suc n) small =
+    let one : ltb (suc n) 10 ≡ true = grind_qf in
+    let same : suc n % 10 ≡ suc n = omega in
+    rw (one, same) refl
+
+decimal_from-snoc : (total : ℕ) (digits : List ℕ) (b : ℕ)
+    → decimal_from total (digits ++ [ b ]) ≡ decimal_from total digits * 10 + (b - 48)
+decimal_from-snoc total [] b = refl
+decimal_from-snoc total (a ∷ digits) b = decimal_from-snoc (total * 10 + (a - 48)) digits b
+
+decimal-within : (fuel n : ℕ) → n ≤ fuel → decimal (digits_within fuel n) ≡ n
+decimal-within zero n low = omega
+decimal-within (suc fuel) n low =
+    elim (cases (ltb n 10)) [
+    | inl small ↦ rw small (let less : n < 10 = grind_qf in omega)
+    | inr large ↦ rw large
+        (decimal_from-snoc 0 (digits_within fuel (n / 10)) (48 + n % 10)
+          ∙ (let earlier : decimal (digits_within fuel (n / 10)) ≡ n / 10 = decimal-within fuel (n / 10) omega in
+            omega)) ]
+  where
+    cases : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+    cases true = inl refl
+    cases false = inr refl
+
+-- Whoever reads the Content-Length gets the body's length.
+pub decimal-text : (n : ℕ) → decimal (decimal_text n) ≡ n
+decimal-text n = decimal-within n n omega
+
+-- ---- No line of the head is broken
+
+unbroken-append : (one other : List ℕ)
+    → is_unbroken one ≡ true → is_unbroken other ≡ true → is_unbroken (one ++ other) ≡ true
+unbroken-append [] other _ is = is
+unbroken-append (b ∷ one) other first second =
+    let later : is_unbroken (one ++ other) ≡ true = unbroken-append one other grind_qf second in
+    grind_qf
+
+unbroken-if : (test : ℕ → Bool) → test 13 ≡ false → test 10 ≡ false
+    → (text : List ℕ) → all_are test text ≡ true → is_unbroken text ≡ true
+unbroken-if test no_cr no_lf [] _ = refl
+unbroken-if test no_cr no_lf (b ∷ text) are =
+    let later : is_unbroken text ≡ true = unbroken-if test no_cr no_lf text grind_qf in
+    elim (ℕ_discrete b 13) [
+    | yes is ↦ absurd (let bad : test 13 ≡ true = rw (sym is) grind_qf in cc)
+    | no not_cr ↦ elim (ℕ_discrete b 10) [
+      | yes is ↦ absurd (let bad : test 10 ≡ true = rw (sym is) grind_qf in cc)
+      | no not_lf ↦ grind_qf ] ]
+
+digits-unbroken : (fuel n : ℕ) → n ≤ fuel → is_unbroken (digits_within fuel n) ≡ true
+digits-unbroken zero n low = let none : n ≡ 0 = omega in rw none refl
+digits-unbroken (suc fuel) n low =
+    unbroken-append (cond (ltb n 10) [] (digits_within fuel (n / 10))) [ 48 + n % 10 ]
+      (front (digits-unbroken fuel (n / 10) omega) (ltb n 10)) last
+  where
+    front : is_unbroken (digits_within fuel (n / 10)) ≡ true
+        → (is : Bool) → is_unbroken (cond is [] (digits_within fuel (n / 10))) ≡ true
+    front _ true = refl
+    front earlier false = earlier
+    last : is_unbroken [ 48 + n % 10 ] ≡ true
+    last = grind_qf
+
+status-unbroken : (status : Status) → is_unbroken (bytes "HTTP/1.1 " ++ status_text status) ≡ true
+status-unbroken Success = refl
+status-unbroken SeeOther = refl
+status-unbroken BadRequest = refl
+status-unbroken Forbidden = refl
+status-unbroken NotFound = refl
+status-unbroken MethodNotAllowed = refl
+status-unbroken ContentTooLarge = refl
+status-unbroken HeadersTooLarge = refl
+status-unbroken NotImplemented = refl
+status-unbroken VersionNotSupported = refl
+
+kind-unbroken : (kind : Kind) → is_unbroken (bytes "Content-Type: " ++ kind_text kind) ≡ true
+kind-unbroken Html = refl
+kind-unbroken Text = refl
+
+fields-unbroken : (headers : List Header) (after : List (List ℕ))
+    → AreSendable headers → AreUnbroken after → AreUnbroken (field_lines headers ++ after)
+fields-unbroken [] after _ is = is
+fields-unbroken ((name, value) ∷ rest) after (may, later) is =
+    let name_is : is_unbroken name ≡ true = unbroken-if is_token_byte refl refl name grind_qf in
+    let value_is : is_unbroken value ≡ true = unbroken-if is_value_byte refl refl value grind_qf in
+    (unbroken-append (name ++ bytes ": ") value (unbroken-append name (bytes ": ") name_is refl) value_is,
+      fields-unbroken rest after later is)
+
+pub head-unbroken : (response : Response) → AreSendable response.headers → AreUnbroken (head_lines response)
+head-unbroken response are =
+    (status-unbroken response.status,
+      fields-unbroken response.headers _ are
+        (kind-unbroken response.kind,
+          (refl, (unbroken-append (bytes "Content-Length: ") (decimal_text n) refl (digits-unbroken n n omega), (refl, tt)))))
+  where
+    n : ℕ
+    n = length response.body

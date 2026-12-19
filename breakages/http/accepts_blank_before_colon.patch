@@ -1,0 +1,12 @@
+Refused at: request-read_header
+--- a/http/src/request.rt
++++ b/http/src/request.rt
+@@ -71,7 +71,7 @@
+     let colon = find(line, b':')?;
+     let name = &line[..colon];
+     let value = &line[colon + 1..];
+-    if is_token(name) && is_value(value) {
++    if is_token(trim(name)) && is_value(value) {
+         Some((lower(name), trim(value).to_vec()))
+     } else {
+         None

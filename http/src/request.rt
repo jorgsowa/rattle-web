@@ -1,0 +1,202 @@
+//! The request parser. Each function does what the one of its name does in `specs/Parse.antt`.
+
+use crate::bytes::{is_number, is_target, is_token, is_value, lower, same, trim};
+use crate::line::{Cut, cut, find};
+
+#[derive(Drop)]
+pub struct Limits {
+    /// The longest line, without its CR and LF.
+    pub max_line: usize,
+    pub max_headers: usize,
+    pub max_body: usize,
+    ghost small: { max_body < 2 ^ 32 },
+}
+
+#[derive(Drop)]
+pub struct Request {
+    pub method: Vec<u8>,
+    pub target: Vec<u8>,
+    /// Each name in lower case, and its value.
+    pub headers: Vec<(Vec<u8>, Vec<u8>)>,
+    pub body: Vec<u8>,
+}
+
+#[derive(Clone, Copy)]
+pub enum Reason {
+    BadLineEnd,
+    LineTooLong,
+    BadRequestLine,
+    BadVersion,
+    BadHeader,
+    TooManyHeaders,
+    TransferEncoding,
+    BadHost,
+    BadLength,
+    RepeatedLength,
+    BodyTooLong,
+}
+
+#[derive(Drop)]
+pub enum Outcome {
+    /// A request, and how many bytes it took.
+    Complete(Request, usize),
+    Incomplete,
+    Rejected(Reason),
+}
+
+fn read_start(line: &[u8]) -> Result<(Vec<u8>, Vec<u8>), Reason>
+    ensures {
+        elim result [
+        | Ok start ↦ specs.read_start line.now ≡ specs.starts start.0 start.1
+        | Err reason ↦ specs.read_start line.now ≡ specs.start_fails reason ]
+    }
+{
+    let Some(first) = find(line, b' ') else { return Err(Reason::BadRequestLine) };
+    let method = &line[..first];
+    let rest = &line[first + 1..];
+    let Some(second) = find(rest, b' ') else { return Err(Reason::BadRequestLine) };
+    let target = &rest[..second];
+    if !is_token(method) || !is_target(target) {
+        return Err(Reason::BadRequestLine);
+    }
+    if !same(&rest[second + 1..], b"HTTP/1.1") {
+        return Err(Reason::BadVersion);
+    }
+    Ok((method.to_vec(), target.to_vec()))
+}
+
+fn read_header(line: &[u8]) -> Option<(Vec<u8>, Vec<u8>)>
+    ensures { result ≡ specs.read_header line.now }
+{
+    let colon = find(line, b':')?;
+    let name = &line[..colon];
+    let value = &line[colon + 1..];
+    if is_token(name) && is_value(value) {
+        Some((lower(name), trim(value).to_vec()))
+    } else {
+        None
+    }
+}
+
+/// How many headers have a name, and the last one's value.
+pub fn look_up<'a>(headers: &'a [(Vec<u8>, Vec<u8>)], name: &[u8]) -> (usize, &'a [u8])
+    ensures count { result.0 ≡ length (specs.values_of name.now headers.now) }
+    ensures only { result.0 ≡ 1 → specs.values_of name.now headers.now ≡ [ result.1.now ] }
+{
+    let mut count = 0;
+    let mut last: &[u8] = b"";
+    for header in headers {
+        if same(&header.0, name) {
+            count += 1;
+            last = &header.1;
+        }
+    }
+    (count, last)
+}
+
+/// The number that some digits stand for, if it is at most `max`.
+fn decimal(digits: &[u8], max: usize) -> Option<usize>
+    requires { max < 2 ^ 32 × specs.all_are specs.is_digit digits.now ≡ true }
+    ensures { result ≡ cond (leb (specs.decimal digits.now) max) (Some (specs.decimal digits.now)) None }
+{
+    let mut total = 0;
+    for &b in digits {
+        total = total * 10 + (b - b'0') as usize;
+        if total > max {
+            return None;
+        }
+    }
+    Some(total)
+}
+
+fn read_size(headers: &[(Vec<u8>, Vec<u8>)], max_body: usize) -> Result<usize, Reason>
+    requires { max_body < 2 ^ 32 }
+    ensures {
+        elim result [
+        | Ok size ↦ specs.read_size max_body headers.now ≡ specs.size_is size
+        | Err reason ↦ specs.read_size max_body headers.now ≡ specs.size_fails reason ]
+    }
+{
+    if look_up(headers, b"transfer-encoding").0 != 0 {
+        return Err(Reason::TransferEncoding);
+    }
+    if look_up(headers, b"host").0 != 1 {
+        return Err(Reason::BadHost);
+    }
+    let (count, length) = look_up(headers, b"content-length");
+    if count == 0 {
+        return Ok(0);
+    }
+    if count > 1 {
+        return Err(Reason::RepeatedLength);
+    }
+    if length.is_empty() || !is_number(length) {
+        return Err(Reason::BadLength);
+    }
+    match decimal(length, max_body) {
+        Some(size) => Ok(size),
+        None => Err(Reason::BodyTooLong),
+    }
+}
+
+/// Does what the reference parser does.
+fn read(input: &[u8], limits: &Limits) -> Outcome
+    ensures { result ≡ specs.parse limits.now input.now }
+{
+    let end = match cut(input, limits.max_line) {
+        Cut::At(end) => end,
+        Cut::Later => return Outcome::Incomplete,
+        Cut::Fails(reason) => return Outcome::Rejected(reason),
+    };
+    let (method, target) = match read_start(&input[..end]) {
+        Ok(start) => start,
+        Err(reason) => return Outcome::Rejected(reason),
+    };
+
+    let mut headers = Vec::new();
+    let mut at = end + 2;
+    'lines: loop {
+        let rest = &input[at..];
+        let end = match cut(rest, limits.max_line) {
+            Cut::At(end) => end,
+            Cut::Later => return Outcome::Incomplete,
+            Cut::Fails(reason) => return Outcome::Rejected(reason),
+        };
+        at += end + 2;
+        if end == 0 {
+            break;
+        }
+        if headers.len() == limits.max_headers {
+            return Outcome::Rejected(Reason::TooManyHeaders);
+        }
+        match read_header(&rest[..end]) {
+            Some(header) => headers.push(header),
+            None => return Outcome::Rejected(Reason::BadHeader),
+        }
+    }
+
+    let size = match read_size(&headers, limits.max_body) {
+        Ok(size) => size,
+        Err(reason) => return Outcome::Rejected(reason),
+    };
+    if input.len() - at < size {
+        return Outcome::Incomplete;
+    }
+    let body = input[at..at + size].to_vec();
+    Outcome::Complete(Request { method, target, headers, body }, at + size)
+}
+
+/// Reads one request from the front of the input.
+pub fn parse(input: &[u8], limits: &Limits) -> Outcome
+    ensures value { result ≡ specs.parse limits.now input.now }
+    ensures message {
+        (request : types.request-Request) (used : ℕ) → result ≡ types.Complete request used
+        → specs.IsMessage limits.now request (take used input.now)
+    }
+    ensures bounded { result ≡ types.Incomplete → length input.now < specs.input_limit limits.now }
+    ensures stable {
+        (more : List ℕ) → result ≢ types.Incomplete → specs.parse limits.now (input.now ++ more) ≡ result
+    }
+{
+    read(input, limits)
+}

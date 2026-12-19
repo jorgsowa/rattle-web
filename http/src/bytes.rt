@@ -1,0 +1,115 @@
+//! Classes of bytes, and small functions on text.
+
+pub fn is_token_byte(b: u8) -> bool
+    ensures { result ≡ specs.is_token_byte b }
+{
+    matches!(
+        b,
+        b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z' | b'!' | b'#' | b'$' | b'%' | b'&' | b'\'' | b'*'
+            | b'+' | b'-' | b'.' | b'^' | b'_' | b'`' | b'|' | b'~'
+    )
+}
+
+pub fn is_token(text: &[u8]) -> bool
+    ensures { result ≡ specs.is_token text.now }
+{
+    for &b in text {
+        if !is_token_byte(b) {
+            return false;
+        }
+    }
+    !text.is_empty()
+}
+
+pub fn is_target(text: &[u8]) -> bool
+    ensures { result ≡ specs.is_target text.now }
+{
+    for &b in text {
+        if b < 33 || b > 126 {
+            return false;
+        }
+    }
+    !text.is_empty() && text[0] == b'/'
+}
+
+pub fn is_value(text: &[u8]) -> bool
+    ensures { result ≡ specs.all_are specs.is_value_byte text.now }
+{
+    for &b in text {
+        if b != b'\t' && (b < 32 || b == 127) {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn is_number(text: &[u8]) -> bool
+    ensures { result ≡ specs.all_are specs.is_digit text.now }
+{
+    for &b in text {
+        if b < b'0' || b > b'9' {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn same(one: &[u8], other: &[u8]) -> bool
+    ensures { result ≡ specs.same one.now other.now }
+{
+    if one.len() != other.len() {
+        return false;
+    }
+    for i in 0..one.len() {
+        if one[i] != other[i] {
+            return false;
+        }
+    }
+    true
+}
+
+/// Like `same`, but it doesn't stop at the first difference. Nothing is proved about its timing.
+pub fn same_secret(one: &[u8], other: &[u8]) -> bool
+    ensures { result ≡ specs.same one.now other.now }
+{
+    if one.len() != other.len() {
+        return false;
+    }
+    let mut equal = true;
+    for i in 0..one.len() {
+        equal = equal & (one[i] == other[i]);
+    }
+    equal
+}
+
+/// Adds bytes at the end.
+pub(crate) fn append(out: &mut Vec<u8>, more: &[u8])
+    ensures { out.new ≡ out.old ++ more.now }
+{
+    out.extend_from_slice(more);
+}
+
+pub fn lower(text: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.lower text.now }
+{
+    let mut out = Vec::new();
+    for &b in text {
+        out.push(if b >= b'A' && b <= b'Z' { b + 32 } else { b });
+    }
+    out
+}
+
+/// Without the spaces and tabs at either end.
+pub fn trim(text: &[u8]) -> &[u8]
+    ensures { result.now ≡ specs.trim text.now }
+{
+    let mut start = 0;
+    while start < text.len() && (text[start] == b' ' || text[start] == b'\t') {
+        start += 1;
+    }
+    let mut end = text.len();
+    while end > start && (text[end - 1] == b' ' || text[end - 1] == b'\t') {
+        end -= 1;
+    }
+    &text[start..end]
+}

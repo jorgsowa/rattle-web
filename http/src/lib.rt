@@ -1,0 +1,15 @@
+//! An HTTP/1.1 request parser and a response serializer.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod bytes;
+mod line;
+mod request;
+mod response;
+#[cfg(test)]
+mod tests;
+
+pub use bytes::{same, same_secret};
+pub use request::{Limits, Outcome, Reason, Request, look_up, parse};
+pub use response::{Kind, Response, Status};

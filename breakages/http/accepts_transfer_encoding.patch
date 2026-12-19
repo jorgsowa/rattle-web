@@ -1,0 +1,13 @@
+Refused at: request-read_size
+--- a/http/src/request.rt
++++ b/http/src/request.rt
+@@ -117,9 +117,6 @@
+         | Err reason ↦ specs.read_size max_body headers.now ≡ specs.size_fails reason ]
+     }
+ {
+-    if look_up(headers, b"transfer-encoding").0 != 0 {
+-        return Err(Reason::TransferEncoding);
+-    }
+     if look_up(headers, b"host").0 != 1 {
+         return Err(Reason::BadHost);
+     }

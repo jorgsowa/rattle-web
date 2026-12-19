@@ -1,0 +1,13 @@
+Refused at: response-may_send
+--- a/http/src/response.rt
++++ b/http/src/response.rt
+@@ -77,8 +77,7 @@
+         return false;
+     }
+     let name = lower(name);
+-    !same(&name, b"content-length")
+-        && !same(&name, b"transfer-encoding")
++    !same(&name, b"transfer-encoding")
+         && !same(&name, b"connection")
+         && !same(&name, b"content-type")
+         && !same(&name, b"x-content-type-options")

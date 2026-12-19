@@ -1,0 +1,87 @@
+-- What a serialized response is. Its head is a list of lines, and no line has a CR or an LF in it.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌
+from Rattle.http.specs.Parse use Header, all_are, is_token, is_value_byte, lower, same
+from Rattle.http.types use
+    BadRequest, ContentTooLarge, Forbidden, HeadersTooLarge, Html, MethodNotAllowed, NotFound,
+    NotImplemented, SeeOther, Success, Text, VersionNotSupported, response-Kind as Kind,
+    response-Status as Status
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, cond, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+from text.TextBytes use bytes
+
+abbrev pub status_text : Status → List ℕ
+status_text Success = bytes "200 OK"
+status_text SeeOther = bytes "303 See Other"
+status_text BadRequest = bytes "400 Bad Request"
+status_text Forbidden = bytes "403 Forbidden"
+status_text NotFound = bytes "404 Not Found"
+status_text MethodNotAllowed = bytes "405 Method Not Allowed"
+status_text ContentTooLarge = bytes "413 Content Too Large"
+status_text HeadersTooLarge = bytes "431 Request Header Fields Too Large"
+status_text NotImplemented = bytes "501 Not Implemented"
+status_text VersionNotSupported = bytes "505 HTTP Version Not Supported"
+
+abbrev pub kind_text : Kind → List ℕ
+kind_text Html = bytes "text/html; charset=utf-8"
+kind_text Text = bytes "text/plain; charset=utf-8"
+
+-- Only the serializer may write these. They say where the message ends and how a browser reads it.
+abbrev pub is_reserved : (name : List ℕ) → Bool
+is_reserved name =
+    same (lower name) (bytes "content-length")
+    || same (lower name) (bytes "transfer-encoding")
+    || same (lower name) (bytes "connection")
+    || same (lower name) (bytes "content-type")
+    || same (lower name) (bytes "x-content-type-options")
+
+abbrev pub may_send : (name value : List ℕ) → Bool
+may_send name value = is_token name && all_are is_value_byte value && not (is_reserved name)
+
+abbrev pub AreSendable : List Header → Type 0
+AreSendable [] = Unit
+AreSendable ((name, value) ∷ rest) = (may_send name value ≡ true) × AreSendable rest
+
+pub record Response : Type 0 where
+  pub status : Status
+  pub kind : Kind
+  pub headers : List Header
+  pub body : List ℕ
+
+-- ---- Numbers in decimal
+
+abbrev pub digits_within : (fuel n : ℕ) → List ℕ
+digits_within zero n = [ 48 + n ]
+digits_within (suc fuel) n = cond (ltb n 10) [] (digits_within fuel (n / 10)) ++ [ 48 + n % 10 ]
+
+abbrev pub decimal_text : ℕ → List ℕ
+decimal_text n = digits_within n n
+
+-- ---- Lines
+
+abbrev pub is_unbroken : List ℕ → Bool
+is_unbroken line = all_are (λ b. not (eqb b 13 || eqb b 10)) line
+
+abbrev pub AreUnbroken : List (List ℕ) → Type 0
+AreUnbroken [] = Unit
+AreUnbroken (line ∷ rest) = (is_unbroken line ≡ true) × AreUnbroken rest
+
+abbrev pub field_lines : List Header → List (List ℕ)
+field_lines [] = []
+field_lines ((name, value) ∷ rest) = (name ++ bytes ": " ++ value) ∷ field_lines rest
+
+abbrev pub head_lines : Response → List (List ℕ)
+head_lines response =
+    (bytes "HTTP/1.1 " ++ status_text response.status)
+    ∷ field_lines response.headers
+    ++ [ bytes "Content-Type: " ++ kind_text response.kind, bytes "X-Content-Type-Options: nosniff",
+         bytes "Content-Length: " ++ decimal_text (length response.body), bytes "Connection: close" ]
+
+abbrev pub with_breaks : List (List ℕ) → List ℕ
+with_breaks [] = []
+with_breaks (line ∷ rest) = line ++ bytes "\r\n" ++ with_breaks rest
+
+abbrev pub serialize : Response → List ℕ
+serialize response = with_breaks (head_lines response) ++ bytes "\r\n" ++ response.body

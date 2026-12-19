@@ -1,0 +1,100 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
+use Rattle.http.crate.given {𝓁} as goal
+from RattleOwnership.References use MutValue
+from Rattle.http.specs.Parse use
+    all_are, cut, decimal, decimal_from, is_digit, is_target_byte, is_token_byte, is_value_byte,
+    lower, parse, read_headers, same, split, trim_back, trim_front, with_head
+from Rattle.http.specs.Serialize use field_lines, status_text, with_breaks
+from Rattle.http.specs.Scan use Seen, after_headers, longer_by, split_after
+from native.List use drop, length, take
+from std.Bool use true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+from text.TextBytes use bytes
+
+abbrev pub bytes-is_token : goal.bytes-is_token-given {0}
+bytes-is_token = record { loop-b = λ now. all_are is_token_byte now.text.now ≡ all_are is_token_byte now.b-iterator }
+
+abbrev pub bytes-is_target : goal.bytes-is_target-given {0}
+bytes-is_target = record { loop-b = λ now. all_are is_target_byte now.text.now ≡ all_are is_target_byte now.b-iterator }
+
+abbrev pub bytes-is_value : goal.bytes-is_value-given {0}
+bytes-is_value = record { loop-b = λ now. all_are is_value_byte now.text.now ≡ all_are is_value_byte now.b-iterator }
+
+abbrev pub bytes-is_number : goal.bytes-is_number-given {0}
+bytes-is_number = record { loop-b = λ now. all_are is_digit now.text.now ≡ all_are is_digit now.b-iterator }
+
+abbrev pub bytes-same : goal.bytes-same-given {0}
+bytes-same = record {
+  loop-i = λ now. same now.one.now now.other.now ≡ same (drop now.i now.one.now) (drop now.i now.other.now) }
+
+abbrev pub bytes-same_secret : goal.bytes-same_secret-given {0}
+bytes-same_secret = record {
+  loop-i = λ now.
+      same now.one.now now.other.now ≡ now.equal && same (drop now.i now.one.now) (drop now.i now.other.now) }
+
+abbrev pub bytes-lower : goal.bytes-lower-given {0}
+bytes-lower = record { loop-b = λ now. now.out ++ lower now.b-iterator ≡ lower now.text.now }
+
+abbrev pub bytes-trim : goal.bytes-trim-given {0}
+bytes-trim = record {
+  loop-start = λ now.
+      (now.start ≤ length now.text.now) × (trim_front now.text.now ≡ trim_front (drop now.start now.text.now));
+  loop-start-measure = λ now. length now.text - now.start;
+  loop-end = λ now.
+      let rest = drop now.start now.text.now in
+      (now.start ≤ now.end) × (now.end ≤ length now.text.now) × (trim_front now.text.now ≡ rest)
+      × (trim_back rest ≡ trim_back (take (now.end - now.start) rest));
+  loop-end-measure = λ now. now.end;
+}
+
+abbrev pub line-cut : goal.line-cut-given {0}
+line-cut = record {
+  loop-i = λ now.
+      (now.i ≤ now.room) × (now.i ≤ length now.input.now)
+      × (cut now.room now.input.now
+        ≡ longer_by (take now.i now.input.now) (cut (now.room - now.i) (drop now.i now.input.now)));
+  loop-i-measure = λ now. length now.input - now.i;
+}
+
+abbrev pub line-find : goal.line-find-given {0}
+line-find = record {
+  loop-i = λ now.
+      split now.mark now.text.now ≡ split_after (take now.i now.text.now) (split now.mark (drop now.i now.text.now));
+}
+
+abbrev pub request-look_up : goal.request-look_up-given {0}
+request-look_up = record {
+  loop-header = λ now. Seen now.name.now now.headers.now now.header-iterator now.count now.last.now;
+}
+
+abbrev pub request-decimal : goal.request-decimal-given {0}
+request-decimal = record {
+  loop-b = λ now.
+      (now.total ≤ now.max) × (all_are is_digit now.b-iterator ≡ true)
+      × (decimal now.digits.now ≡ decimal_from now.total now.b-iterator);
+}
+
+abbrev pub request-read : goal.request-read-given {0}
+request-read = record {
+  lines = λ now.
+      (now.at ≤ length now.input.now) × (length now.headers ≤ now.limits.now.max_headers)
+      × (parse now.limits.now now.input.now
+        ≡ with_head now.limits.now now.input.now now.method now.target
+          (after_headers now.headers
+            (read_headers now.limits.now.max_line (now.limits.now.max_headers - length now.headers)
+              (drop now.at now.input.now))));
+  lines-measure = λ now. length now.input - now.at;
+}
+
+abbrev pub response-impl-Response-serialize : goal.response-impl-Response-serialize-given {0}
+response-impl-Response-serialize = record {
+  fields = λ now.
+      now.out ++ with_breaks (field_lines now.fields-iterator)
+      ≡ bytes "HTTP/1.1 " ++ status_text now.self.now.status ++ bytes "\r\n" ++ with_breaks (field_lines now.self.now.headers);
+}
+
+abbrev pub response-push_decimal-size : MutValue (List ℕ) → (n : ℕ) → ℕ
+response-push_decimal-size _ n = n

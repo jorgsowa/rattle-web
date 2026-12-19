@@ -1,0 +1,12 @@
+Refused at: request-read_size
+--- a/http/src/request.rt
++++ b/http/src/request.rt
+@@ -128,7 +128,7 @@
+         return Ok(0);
+     }
+     if count > 1 {
+-        return Err(Reason::RepeatedLength);
++        return Ok(0);
+     }
+     if length.is_empty() || !is_number(length) {
+         return Err(Reason::BadLength);
