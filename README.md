@@ -47,6 +47,18 @@ To put nginx in front of it, on port 8081 of the same container:
 docker run --rm --network container:rattle-build -v "$PWD/deploy/nginx.conf:/etc/nginx/nginx.conf:ro" nginx:stable-alpine
 ```
 
+## In a browser
+
+`web/` runs the demo in a web page, without `server`. `web/build.sh` takes the contracts out of the other crates, runs their tests as 32-bit WebAssembly and puts the page in `web/build/site`. It needs rustup, Node and Python, but neither Docker nor Rattle:
+
+```sh
+rustup target add wasm32-unknown-unknown wasm32-wasip1
+web/build.sh
+python3 -m http.server --directory web/build/site
+```
+
+No theorem covers [this build](#what-is-not-proved). On GitHub, `.github/workflows/pages.yml` publishes the page from `main`, once the source under Settings, Pages is GitHub Actions.
+
 ## Writing an application
 
 Implement `kernel::App`, as `demo/src/site.rt` does. Every route has to say who may use it:
@@ -99,6 +111,7 @@ The view builder has no URL attributes, event handlers, scripts or CSS, so it ma
 - **Rattle's trusted base.** This is AnTT's kernel and elaborator, Rattle's front end, its models of x86 and Linux, the std contracts, the driver, the bootstrap and Bazel. See its [threat model](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md). Rattle's authors say that no person has read AnTT's kernel line by line.
 - **The machine it ran on.** The theorem is about x86-64-v3 processors, and the runs here were emulated by Rosetta.
 - **The specifications.** A proof shows that the code meets them, not that they say what you want.
+- **The page in `web/`.** `web/strip.py` and rustc build it, and neither is proved. The contracts hold for a 64-bit `usize`, while WebAssembly's has 32 bits. There `http` can overflow if `max_body` is over 429,496,728, so the page keeps to the demo's 65,536.
 - **nginx.** `deploy/nginx.conf` is only tested. `toolchain/compare.sh` sends the same odd requests to the demo directly and through nginx.
 
 Also missing on purpose: HTTP/1.0, `Transfer-Encoding`, kept-alive connections, `HEAD`, `Allow` on a 405, percent-decoding of paths, sessions, TLS, file uploads and databases.
