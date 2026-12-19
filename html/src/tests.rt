@@ -1,0 +1,54 @@
+//! Ordinary tests, with hostile input.
+
+use crate::{AttributeName, Attributes, Tag, View, VoidTag, document, escape};
+
+#[test]
+#[partial]
+fn escapes_each_special_byte() {
+    assert_eq!(escape(b"<script>alert('1')</script>"), b"&lt;script&gt;alert(&#39;1&#39;)&lt;/script&gt;");
+    assert_eq!(escape(b"a & b \"c\""), b"a &amp; b &quot;c&quot;");
+}
+
+#[test]
+#[partial]
+fn escapes_text_that_looks_escaped() {
+    assert_eq!(escape(b"&amp;lt;"), b"&amp;amp;lt;");
+}
+
+#[test]
+#[partial]
+fn keeps_other_bytes() {
+    assert_eq!(escape(b""), b"");
+    assert_eq!(escape(b"\x00\xff\xc3\xa9\r\n"), b"\x00\xff\xc3\xa9\r\n");
+}
+
+#[test]
+#[partial]
+fn an_attribute_cannot_be_closed_early() {
+    let mut attributes = Attributes::new();
+    attributes.set(AttributeName::Value, b"\" onfocus=\"alert(1)");
+    let mut view = View::new();
+    view.void(VoidTag::Input, &attributes);
+    assert_eq!(view.into_bytes(), b"<input value=\"&quot; onfocus=&quot;alert(1)\">");
+}
+
+#[test]
+#[partial]
+fn an_element_cannot_be_closed_early() {
+    let mut inside = View::new();
+    inside.text(b"</p><b>");
+    let mut view = View::new();
+    view.element(Tag::P, &Attributes::new(), &inside);
+    view.append(&inside);
+    assert_eq!(view.into_bytes(), b"<p>&lt;/p&gt;&lt;b&gt;</p>&lt;/p&gt;&lt;b&gt;");
+}
+
+#[test]
+#[partial]
+fn a_title_cannot_leave_the_head() {
+    let page = document(b"</title><script>", &View::new());
+    assert_eq!(
+        page,
+        b"<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>&lt;/title&gt;&lt;script&gt;</title></head><body></body></html>"
+    );
+}

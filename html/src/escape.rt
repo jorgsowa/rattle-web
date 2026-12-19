@@ -1,0 +1,37 @@
+//! Escaping of untrusted text, for element text and double-quoted attributes.
+
+pub(crate) fn append(out: &mut Vec<u8>, more: &[u8])
+    ensures { out.new ≡ out.old ++ more.now }
+{
+    out.extend_from_slice(more);
+}
+
+pub fn escape_into(text: &[u8], out: &mut Vec<u8>)
+    ensures { out.new ≡ out.old ++ specs.escape text.now }
+{
+    for &b in text {
+        if b == b'&' {
+            append(out, b"&amp;");
+        } else if b == b'<' {
+            append(out, b"&lt;");
+        } else if b == b'>' {
+            append(out, b"&gt;");
+        } else if b == b'"' {
+            append(out, b"&quot;");
+        } else if b == b'\'' {
+            append(out, b"&#39;");
+        } else {
+            out.push(b);
+        }
+    }
+}
+
+pub fn escape(text: &[u8]) -> Vec<u8>
+    ensures value { result ≡ specs.escape text.now }
+    ensures is_escaped { specs.IsEscaped result }
+    ensures is_reversible { specs.unescape result ≡ text.now }
+{
+    let mut out = Vec::new();
+    escape_into(text, &mut out);
+    out
+}

@@ -1,0 +1,68 @@
+-- HTML escaping. Text is a list of bytes.
+from Prim.Native.Nat use suc, zero, ℕ
+from native.Bool use eqb
+from native.List use drop, length
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Path use ◌≡◌
+from text.TextBytes use bytes
+
+-- The five special bytes: & < > " '
+abbrev pub amp : List ℕ
+amp = bytes "&amp;"
+abbrev pub lt : List ℕ
+lt = bytes "&lt;"
+abbrev pub gt : List ℕ
+gt = bytes "&gt;"
+abbrev pub quot : List ℕ
+quot = bytes "&quot;"
+abbrev pub apos : List ℕ
+apos = bytes "&#39;"
+
+-- What stands for a byte in escaped text.
+abbrev pub entity : ℕ → List ℕ
+entity b =
+    cond (eqb b 38) amp
+      (cond (eqb b 60) lt (cond (eqb b 62) gt (cond (eqb b 34) quot (cond (eqb b 39) apos [ b ]))))
+
+abbrev pub escape : List ℕ → List ℕ
+escape [] = []
+escape (b ∷ rest) = entity b ++ escape rest
+
+abbrev pub begins : (prefix text : List ℕ) → Bool
+begins [] _ = true
+begins (_ ∷ _) [] = false
+begins (p ∷ prefix) (b ∷ text) = eqb p b && begins prefix text
+
+abbrev pub BeginsEntity : List ℕ → Type 0
+BeginsEntity text =
+    (begins amp text ≡ true)
+    ⊎ (begins lt text ≡ true)
+    ⊎ (begins gt text ≡ true)
+    ⊎ (begins quot text ≡ true)
+    ⊎ (begins apos text ≡ true)
+
+-- A byte of escaped text isn't < > " or ', and if it is & then it begins one of the five entities.
+abbrev pub IsSafeByte : (b : ℕ) (rest : List ℕ) → Type 0
+IsSafeByte b rest =
+    (b ≢ 60) × (b ≢ 62) × (b ≢ 34) × (b ≢ 39) × (b ≡ 38 → BeginsEntity (b ∷ rest))
+
+abbrev pub IsEscaped : List ℕ → Type 0
+IsEscaped [] = Unit
+IsEscaped (b ∷ rest) = IsSafeByte b rest × IsEscaped rest
+
+-- Reads entities back, at most `fuel` of them or of other bytes.
+abbrev pub unescape_within : (fuel : ℕ) → List ℕ → List ℕ
+unescape_within zero _ = []
+unescape_within (suc _) [] = []
+unescape_within (suc fuel) (b ∷ rest) =
+    cond (begins amp (b ∷ rest)) (38 ∷ unescape_within fuel (drop 4 rest))
+      (cond (begins lt (b ∷ rest)) (60 ∷ unescape_within fuel (drop 3 rest))
+        (cond (begins gt (b ∷ rest)) (62 ∷ unescape_within fuel (drop 3 rest))
+          (cond (begins quot (b ∷ rest)) (34 ∷ unescape_within fuel (drop 5 rest))
+            (cond (begins apos (b ∷ rest)) (39 ∷ unescape_within fuel (drop 4 rest))
+              (b ∷ unescape_within fuel rest)))))
+
+abbrev pub unescape : List ℕ → List ℕ
+unescape text = unescape_within (length text) text

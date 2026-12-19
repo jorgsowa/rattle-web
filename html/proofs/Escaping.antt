@@ -1,0 +1,103 @@
+-- Facts about `specs/Escape.antt`.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.html.specs.Escape use
+    IsEscaped, IsSafeByte, amp, apos, entity, escape, gt, lt, quot, unescape, unescape_within
+from native.Bool use eqb
+from native.Decide use ℕ_discrete
+from native.List use length, length-append
+from native.Nat use le_refl
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from text.TextBytes use bytes
+
+-- To show P of every byte, show it of the five special ones and of the rest.
+by_byte : (P : ℕ → Type 0)
+    → P 38 → P 60 → P 62 → P 34 → P 39
+    → ((b : ℕ) → b ≢ 38 → b ≢ 60 → b ≢ 62 → b ≢ 34 → b ≢ 39 → P b)
+    → (b : ℕ) → P b
+by_byte P amp lt gt quot apos other b =
+    elim (ℕ_discrete b 38) [
+      yes is ↦ subst P (sym is) amp
+    | no n1 ↦ elim (ℕ_discrete b 60) [
+        yes is ↦ subst P (sym is) lt
+      | no n2 ↦ elim (ℕ_discrete b 62) [
+          yes is ↦ subst P (sym is) gt
+        | no n3 ↦ elim (ℕ_discrete b 34) [
+            yes is ↦ subst P (sym is) quot
+          | no n4 ↦ elim (ℕ_discrete b 39) [
+              yes is ↦ subst P (sym is) apos
+            | no n5 ↦ other b n1 n2 n3 n4 n5 ] ] ] ] ]
+
+pub entity-other : (b : ℕ) → b ≢ 38 → b ≢ 60 → b ≢ 62 → b ≢ 34 → b ≢ 39 → entity b ≡ [ b ]
+entity-other b n1 n2 n3 n4 n5 = grind_qf
+
+pub escaped_append : (s t : List ℕ) → escape (s ++ t) ≡ escape s ++ escape t
+escaped_append [] t = refl
+escaped_append (b ∷ s) t =
+    ap (λ r. entity b ++ r) (escaped_append s t) ∙ sym (append_assoc (entity b) (escape s) (escape t))
+
+safe_byte : (b : ℕ) (rest : List ℕ)
+    → b ≢ 38 → b ≢ 60 → b ≢ 62 → b ≢ 34 → b ≢ 39 → IsSafeByte b rest
+safe_byte b rest n1 n2 n3 n4 n5 = (n2, n3, n4, n5, λ is. absurd (n1 is))
+
+are_plain : List ℕ → Bool
+are_plain [] = true
+are_plain (b ∷ rest) =
+    not (eqb b 38 || eqb b 60 || eqb b 62 || eqb b 34 || eqb b 39) && are_plain rest
+
+before_escaped : (plain rest : List ℕ)
+    → are_plain plain ≡ true → IsEscaped rest → IsEscaped (plain ++ rest)
+unfolding are_plain
+before_escaped [] rest _ after = after
+before_escaped (b ∷ plain) rest is after =
+    (safe_byte b (plain ++ rest) grind_qf grind_qf grind_qf grind_qf grind_qf,
+      before_escaped plain rest grind_qf after)
+
+pub escape-is_escaped : (text : List ℕ) → IsEscaped (escape text)
+unfolding are_plain
+escape-is_escaped [] = tt
+escape-is_escaped (b ∷ rest) =
+    let after : IsEscaped (escape rest) = escape-is_escaped rest in
+    by_byte (λ b. IsEscaped (entity b ++ escape rest))
+      ((omega, omega, omega, omega, λ _. inl refl), before_escaped (bytes "amp;") _ refl after)
+      ((omega, omega, omega, omega, λ _. inr (inl refl)), before_escaped (bytes "lt;") _ refl after)
+      ((omega, omega, omega, omega, λ _. inr (inr (inl refl))), before_escaped (bytes "gt;") _ refl after)
+      ((omega, omega, omega, omega, λ _. inr (inr (inr (inl refl)))),
+        before_escaped (bytes "quot;") _ refl after)
+      ((omega, omega, omega, omega, λ _. inr (inr (inr (inr refl)))),
+        before_escaped (bytes "#39;") _ refl after)
+      (λ b n1 n2 n3 n4 n5.
+        rw (entity-other b n1 n2 n3 n4 n5) (safe_byte b (escape rest) n1 n2 n3 n4 n5, after))
+      b
+
+-- If reading `e` gives `b`, then reading `e` and an escaped text gives `b` and that text.
+read_one : (b : ℕ) (e rest : List ℕ)
+    → ((fuel : ℕ) → length (escape rest) ≤ fuel → unescape_within fuel (escape rest) ≡ rest)
+    → ((fuel : ℕ) → unescape_within (suc fuel) (e ++ escape rest) ≡ b ∷ unescape_within fuel (escape rest))
+    → 0 < length e
+    → (fuel : ℕ) → length (e ++ escape rest) ≤ fuel → unescape_within fuel (e ++ escape rest) ≡ b ∷ rest
+read_one b e rest later reads some zero fits = absurd (omega (length-append e (escape rest)))
+read_one b e rest later reads some (suc fuel) fits =
+    reads fuel ∙ ap (λ r. b ∷ r) (later fuel (omega (length-append e (escape rest))))
+
+pub unescape_within-escape : (fuel : ℕ) (text : List ℕ)
+    → length (escape text) ≤ fuel → unescape_within fuel (escape text) ≡ text
+unescape_within-escape zero [] _ = refl
+unescape_within-escape (suc fuel) [] _ = refl
+unescape_within-escape fuel (b ∷ rest) fits =
+    let later : (fuel : ℕ) → length (escape rest) ≤ fuel → unescape_within fuel (escape rest) ≡ rest =
+      λ fuel. unescape_within-escape fuel rest in
+    by_byte
+      (λ b. (fuel : ℕ) → length (entity b ++ escape rest) ≤ fuel → unescape_within fuel (entity b ++ escape rest) ≡ b ∷ rest)
+      (read_one 38 amp rest later (λ _. refl) omega)
+      (read_one 60 lt rest later (λ _. refl) omega)
+      (read_one 62 gt rest later (λ _. refl) omega)
+      (read_one 34 quot rest later (λ _. refl) omega)
+      (read_one 39 apos rest later (λ _. refl) omega)
+      (λ b n1 n2 n3 n4 n5. rw (entity-other b n1 n2 n3 n4 n5) (read_one b [ b ] rest later (λ _. grind_qf) omega))
+      b fuel fits
+
+pub unescape-escape : (text : List ℕ) → unescape (escape text) ≡ text
+unescape-escape text = unescape_within-escape (length (escape text)) text (le_refl _)

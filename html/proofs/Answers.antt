@@ -1,0 +1,63 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Answers {𝓁} ⦃this_target : ThisTarget⦄ where
+from Rattle.html.crate.proofs.Escaping use escape-is_escaped, unescape-escape
+from Rattle.html.crate.proofs.Rules use default_tactic
+from Rattle.html.crate.proofs.Trees use
+    attributes-add, view-append, view-element, view-text, view-void
+use Rattle.html.crate.needs {𝓁} as goal
+from Rattle.html.specs.Escape use escape
+from Rattle.html.specs.View use IsAttributes, IsView, attribute_bytes, element_bytes, void_bytes
+from std.List use ◌++◌
+from std.Path use subst, sym, ◌≡◌
+
+pub escape-escape-returns-clause-is_escaped : goal.escape-escape-returns-clause-is_escaped-goal
+escape-escape-returns-clause-is_escaped known =
+    let is : known.borrow-escape_into.new ≡ escape known.args.text.now = grind default_tactic in
+    rw is (escape-is_escaped known.args.text.now)
+
+pub escape-escape-returns-clause-is_reversible : goal.escape-escape-returns-clause-is_reversible-goal
+escape-escape-returns-clause-is_reversible known =
+    let is : known.borrow-escape_into.new ≡ escape known.args.text.now = grind default_tactic in
+    rw is (unescape-escape known.args.text.now)
+
+pub view-impl-Attributes-set-invariant_of-self : goal.view-impl-Attributes-set-invariant_of-self-goal
+view-impl-Attributes-set-invariant_of-self known =
+    let is : known.borrow-append-4.new
+        ≡ known.fields_of-self.bytes ++ attribute_bytes known.args.name known.args.value.now =
+      grind default_tactic in
+    record {
+      is_attributes = subst IsAttributes (sym is)
+        (attributes-add known.args.name known.args.value.now known.invariant_of-self.is_attributes) }
+
+pub view-impl-View-text-invariant_of-self : goal.view-impl-View-text-invariant_of-self-goal
+view-impl-View-text-invariant_of-self known =
+    record {
+      is_view = subst IsView (sym known.escape_into.ensures.value)
+        (view-append known.invariant_of-self.is_view (view-text known.args.untrusted.now)) }
+
+pub view-impl-View-void-invariant_of-self : goal.view-impl-View-void-invariant_of-self-goal
+view-impl-View-void-invariant_of-self known =
+    let is : known.borrow-append-4.new
+        ≡ known.fields_of-self.bytes ++ void_bytes known.args.tag known.fields_of-attributes.bytes =
+      grind default_tactic in
+    record {
+      is_view = subst IsView (sym is)
+        (view-append known.invariant_of-self.is_view (view-void known.args.tag known.invariant_of-attributes.is_attributes)) }
+
+pub view-impl-View-element-invariant_of-self : goal.view-impl-View-element-invariant_of-self-goal
+view-impl-View-element-invariant_of-self known =
+    let is : known.borrow-append-8.new
+        ≡ known.fields_of-self.bytes
+          ++ element_bytes known.args.tag known.fields_of-attributes.bytes known.fields_of-inside.bytes =
+      grind default_tactic in
+    record {
+      is_view = subst IsView (sym is)
+        (view-append known.invariant_of-self.is_view
+          (view-element known.args.tag known.invariant_of-attributes.is_attributes known.invariant_of-inside.is_view)) }
+
+pub view-impl-View-append-invariant_of-self : goal.view-impl-View-append-invariant_of-self-goal
+view-impl-View-append-invariant_of-self known =
+    let is : known.borrow-append.new ≡ known.fields_of-self.bytes ++ known.fields_of-more.bytes =
+      grind default_tactic in
+    record {
+      is_view = subst IsView (sym is) (view-append known.invariant_of-self.is_view known.invariant_of-more.is_view) }

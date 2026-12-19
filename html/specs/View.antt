@@ -1,0 +1,94 @@
+-- What the bytes of a view may be. Every tag and attribute name is one of a fixed set, and
+-- text and attribute values appear only as `escape` of some bytes.
+from Prim.Native.Nat use ℕ
+from Rattle.html.specs.Escape use escape
+from Rattle.html.types use
+    Article, Br, Button, Class, Div, Em, Footer, For, Form, H1, H2, H3, Header, Hr, Id, Input,
+    InputType, Label, Lang, Li, Main, Method, Name, Nav, Ol, P, Placeholder, Section, Span,
+    Strong, Table, Td, Th, Tr, Ul, Value, names-AttributeName as AttributeName,
+    names-Tag as Tag, names-VoidTag as VoidTag
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+from text.TextBytes use bytes
+
+abbrev pub tag_name : Tag → List ℕ
+tag_name Header = bytes "header"
+tag_name Footer = bytes "footer"
+tag_name Main = bytes "main"
+tag_name Nav = bytes "nav"
+tag_name Section = bytes "section"
+tag_name Article = bytes "article"
+tag_name H1 = bytes "h1"
+tag_name H2 = bytes "h2"
+tag_name H3 = bytes "h3"
+tag_name P = bytes "p"
+tag_name Div = bytes "div"
+tag_name Span = bytes "span"
+tag_name Strong = bytes "strong"
+tag_name Em = bytes "em"
+tag_name Ul = bytes "ul"
+tag_name Ol = bytes "ol"
+tag_name Li = bytes "li"
+tag_name Table = bytes "table"
+tag_name Tr = bytes "tr"
+tag_name Th = bytes "th"
+tag_name Td = bytes "td"
+tag_name Form = bytes "form"
+tag_name Label = bytes "label"
+tag_name Button = bytes "button"
+
+abbrev pub void_name : VoidTag → List ℕ
+void_name Br = bytes "br"
+void_name Hr = bytes "hr"
+void_name Input = bytes "input"
+
+abbrev pub attribute_name : AttributeName → List ℕ
+attribute_name Class = bytes "class"
+attribute_name For = bytes "for"
+attribute_name Id = bytes "id"
+attribute_name Lang = bytes "lang"
+attribute_name Method = bytes "method"
+attribute_name Name = bytes "name"
+attribute_name Placeholder = bytes "placeholder"
+attribute_name InputType = bytes "type"
+attribute_name Value = bytes "value"
+
+-- One attribute is  name="escaped value"  after a space.
+abbrev pub attribute_bytes : AttributeName → (value : List ℕ) → List ℕ
+attribute_bytes name value = bytes " " ++ attribute_name name ++ bytes "=\"" ++ escape value ++ bytes "\""
+
+abbrev pub void_bytes : VoidTag → (attributes : List ℕ) → List ℕ
+void_bytes tag attributes = bytes "<" ++ void_name tag ++ attributes ++ bytes ">"
+
+abbrev pub element_bytes : Tag → (attributes inside : List ℕ) → List ℕ
+element_bytes tag attributes inside =
+    bytes "<" ++ tag_name tag ++ attributes ++ bytes ">" ++ inside ++ bytes "</" ++ tag_name tag ++ bytes ">"
+
+abbrev pub document_bytes : (title inside : List ℕ) → List ℕ
+document_bytes title inside =
+    bytes "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>" ++ escape title
+    ++ bytes "</title></head><body>" ++ inside ++ bytes "</body></html>"
+
+-- A view as a tree. Each node holds what follows it.
+pub data Tree : Type 0 where
+  nothing : Tree
+  text_node : (untrusted : List ℕ) (after : Tree) → Tree
+  void_node : (tag : VoidTag) (attributes : List (AttributeName × List ℕ)) (after : Tree) → Tree
+  element_node : (tag : Tag) (attributes : List (AttributeName × List ℕ)) (inside after : Tree) → Tree
+
+abbrev pub render_attributes : List (AttributeName × List ℕ) → List ℕ
+render_attributes [] = []
+render_attributes ((name, value) ∷ rest) = attribute_bytes name value ++ render_attributes rest
+
+abbrev pub render : Tree → List ℕ
+render nothing = []
+render (text_node untrusted after) = escape untrusted ++ render after
+render (void_node tag attributes after) = void_bytes tag (render_attributes attributes) ++ render after
+render (element_node tag attributes inside after) =
+    element_bytes tag (render_attributes attributes) (render inside) ++ render after
+
+abbrev pub IsAttributes : List ℕ → Type 0
+IsAttributes out = (attributes : List (AttributeName × List ℕ)) × (out ≡ render_attributes attributes)
+
+abbrev pub IsView : List ℕ → Type 0
+IsView out = (tree : Tree) × (out ≡ render tree)

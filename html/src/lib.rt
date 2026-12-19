@@ -1,0 +1,14 @@
+//! Views: HTML in which untrusted text is always escaped.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod escape;
+mod names;
+#[cfg(test)]
+mod tests;
+mod view;
+
+pub use escape::{escape, escape_into};
+pub use names::{AttributeName, Tag, VoidTag};
+pub use view::{Attributes, View, document};

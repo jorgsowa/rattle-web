@@ -1,0 +1,61 @@
+-- Facts about `specs/View.antt`: what the builder's methods add keeps its bytes a view.
+from Prim.Native.Nat use ℕ
+from Rattle.html.specs.Escape use escape
+from Rattle.html.specs.View use
+    IsAttributes, IsView, Tree, attribute_bytes, element_bytes, element_node, nothing, render,
+    render_attributes, text_node, void_bytes, void_node
+from Rattle.html.types use
+    names-AttributeName as AttributeName, names-Tag as Tag, names-VoidTag as VoidTag
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+join : Tree → Tree → Tree
+join nothing more = more
+join (text_node untrusted after) more = text_node untrusted (join after more)
+join (void_node tag attributes after) more = void_node tag attributes (join after more)
+join (element_node tag attributes inside after) more = element_node tag attributes inside (join after more)
+
+under : (front : List ℕ) {joined one more : List ℕ}
+    → joined ≡ one ++ more → front ++ joined ≡ front ++ one ++ more
+under front {one} {more} is = ap (λ r. front ++ r) is ∙ sym (append_assoc front one more)
+
+render-join : (one more : Tree) → render (join one more) ≡ render one ++ render more
+unfolding join
+render-join nothing more = refl
+render-join (text_node untrusted after) more = under (escape untrusted) (render-join after more)
+render-join (void_node tag attributes after) more =
+    under (void_bytes tag (render_attributes attributes)) (render-join after more)
+render-join (element_node tag attributes inside after) more =
+    under (element_bytes tag (render_attributes attributes) (render inside)) (render-join after more)
+
+pub view-append : {one more : List ℕ} → IsView one → IsView more → IsView (one ++ more)
+view-append (one, one_is) (more, more_is) =
+    (join one more, ap (λ it. it ++ _) one_is ∙ ap (λ it. render one ++ it) more_is ∙ sym (render-join one more))
+
+pub view-text : (untrusted : List ℕ) → IsView (escape untrusted)
+view-text untrusted = (text_node untrusted nothing, sym (append-nil _))
+
+pub view-void : (tag : VoidTag) {attributes : List ℕ} → IsAttributes attributes → IsView (void_bytes tag attributes)
+view-void tag (attributes, is) = (void_node tag attributes nothing, ap (void_bytes tag) is ∙ sym (append-nil _))
+
+pub view-element : (tag : Tag) {attributes inside : List ℕ}
+    → IsAttributes attributes → IsView inside → IsView (element_bytes tag attributes inside)
+view-element tag (attributes, attributes_is) (inside, inside_is) =
+    (element_node tag attributes inside nothing,
+      ap (λ it. element_bytes tag it _) attributes_is
+      ∙ ap (element_bytes tag (render_attributes attributes)) inside_is
+      ∙ sym (append-nil _))
+
+render_attributes-append : (one more : List (AttributeName × List ℕ))
+    → render_attributes (one ++ more) ≡ render_attributes one ++ render_attributes more
+render_attributes-append [] more = refl
+render_attributes-append ((name, value) ∷ one) more =
+    under (attribute_bytes name value) (render_attributes-append one more)
+
+pub attributes-add : (name : AttributeName) (value : List ℕ) {before : List ℕ}
+    → IsAttributes before → IsAttributes (before ++ attribute_bytes name value)
+attributes-add name value (list, is) =
+    (list ++ [ (name, value) ],
+      ap (λ it. it ++ attribute_bytes name value) is
+      ∙ ap (λ it. render_attributes list ++ it) (sym (append-nil _))
+      ∙ sym (render_attributes-append list [ (name, value) ]))

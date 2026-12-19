@@ -1,0 +1,12 @@
+Refused at: view-impl-View-text
+--- a/html/src/view.rt
++++ b/html/src/view.rt
+@@ -56,7 +56,7 @@
+     pub fn text(&mut self, untrusted: &[u8])
+         ensures { self.new ≡ self.old ++ specs.escape untrusted.now }
+     {
+-        escape_into(untrusted, &mut self.bytes);
++        append(&mut self.bytes, untrusted);
+     }
+ 
+     pub fn void(&mut self, tag: VoidTag, attributes: &Attributes)

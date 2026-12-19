@@ -1,0 +1,115 @@
+//! The tags and attributes that a view may have. None of them holds a URL, a script or CSS.
+
+/// An element with content.
+#[derive(Clone, Copy)]
+pub enum Tag {
+    Header,
+    Footer,
+    Main,
+    Nav,
+    Section,
+    Article,
+    H1,
+    H2,
+    H3,
+    P,
+    Div,
+    Span,
+    Strong,
+    Em,
+    Ul,
+    Ol,
+    Li,
+    Table,
+    Tr,
+    Th,
+    Td,
+    Form,
+    Label,
+    Button,
+}
+
+impl Tag {
+    pub fn name(self) -> &'static [u8]
+        ensures { result.now ≡ specs.tag_name self }
+    {
+        match self {
+            Tag::Header => b"header",
+            Tag::Footer => b"footer",
+            Tag::Main => b"main",
+            Tag::Nav => b"nav",
+            Tag::Section => b"section",
+            Tag::Article => b"article",
+            Tag::H1 => b"h1",
+            Tag::H2 => b"h2",
+            Tag::H3 => b"h3",
+            Tag::P => b"p",
+            Tag::Div => b"div",
+            Tag::Span => b"span",
+            Tag::Strong => b"strong",
+            Tag::Em => b"em",
+            Tag::Ul => b"ul",
+            Tag::Ol => b"ol",
+            Tag::Li => b"li",
+            Tag::Table => b"table",
+            Tag::Tr => b"tr",
+            Tag::Th => b"th",
+            Tag::Td => b"td",
+            Tag::Form => b"form",
+            Tag::Label => b"label",
+            Tag::Button => b"button",
+        }
+    }
+}
+
+/// An element without content.
+#[derive(Clone, Copy)]
+pub enum VoidTag {
+    Br,
+    Hr,
+    Input,
+}
+
+impl VoidTag {
+    pub fn name(self) -> &'static [u8]
+        ensures { result.now ≡ specs.void_name self }
+    {
+        match self {
+            VoidTag::Br => b"br",
+            VoidTag::Hr => b"hr",
+            VoidTag::Input => b"input",
+        }
+    }
+}
+
+/// An attribute whose value is plain text.
+#[derive(Clone, Copy)]
+pub enum AttributeName {
+    Class,
+    For,
+    Id,
+    Lang,
+    Method,
+    Name,
+    Placeholder,
+    InputType,
+    Value,
+}
+
+impl AttributeName {
+    pub fn name(self) -> &'static [u8]
+        ensures { result.now ≡ specs.attribute_name self }
+    {
+        match self {
+            AttributeName::Class => b"class",
+            AttributeName::For => b"for",
+            AttributeName::Id => b"id",
+            AttributeName::Lang => b"lang",
+            AttributeName::Method => b"method",
+            AttributeName::Name => b"name",
+            AttributeName::Placeholder => b"placeholder",
+            AttributeName::InputType => b"type",
+            AttributeName::Value => b"value",
+        }
+    }
+}

@@ -1,0 +1,12 @@
+Refused at: escape-escape_into
+--- a/html/src/escape.rt
++++ b/html/src/escape.rt
+@@ -13,7 +13,7 @@
+         if b == b'&' {
+             append(out, b"&amp;");
+         } else if b == b'<' {
+-            append(out, b"&lt;");
++            append(out, b"&lt");
+         } else if b == b'>' {
+             append(out, b"&gt;");
+         } else if b == b'"' {
